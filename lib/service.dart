@@ -367,6 +367,41 @@ List<Map<String, dynamic>> _pingOutbounds(Map<String, dynamic> ob) {
   return [m, if (ex is List) ...ex.map((e) => Map<String, dynamic>.from(e as Map))];
 }
 
+/// Real (URL) delay through the proxy. Max 5 configs per batch.
+/// Only works while the VPN is disconnected.
+Future<List<int?>> pingBatch(List<Map<String, dynamic>> obs, String url) async {
+  final out = <int?>[];
+  for (var i = 0; i < obs.length; i += 5) {
+    final chunk = obs.sublist(i, math.min(i + 5, obs.length));
+    final r = await Core.invoke('pingBatch', {
+      'configs': [
+        for (final ob in chunk)
+          {
+            'xrayJson': jsonEncode({'outbounds': _pingOutbounds(ob)})
+          }
+      ],
+      'timeout': 5,
+      'url': url,
+    });
+    List items = const [];
+    final d = r['data'];
+    if (d is List) {
+      items = d;
+    } else if (d is Map) {
+      items = (d['results'] ?? d['items'] ?? d['delays'] ?? d['configs'] ?? const []) as List;
+    }
+    for (var k = 0; k < chunk.length; k++) {
+      int? v;
+      if (k < items.length && items[k] is Map) {
+        final dl = (items[k] as Map)['delay'];
+        if (dl is num && dl > 0 && dl < 10000) v = dl.toInt();
+      }
+      out.add(v);
+    }
+  }
+  return out;
+}
+
 /// Real delay = one HTTP round trip through the server (like Hiddify), so every protocol is compared fairly.
 /// Four servers per round; a server that does not answer on one test URL gets the next URL
 /// (one URL can be blocked on some networks). [onResult] fires after every round.
@@ -453,14 +488,3 @@ Future<void> tcpPingAll(List<Node> nodes, {int samples = 2, void Function()? onR
   await Future.wait([for (var w = 0; w < math.min(concurrency, nodes.length); w++) worker()]);
 }
 
-/// Real (URL) delay, three servers per round, reporting after every round.
-Future<void> pingReal(List<Node> nodes, String url, {void Function()? onResult}) async {
-  for (var i = 0; i < nodes.length; i += 3) {
-    final chunk = nodes.sublist(i, math.min(i + 3, nodes.length));
-    final res = await pingBatch(chunk.map((n) => n.ob).toList(), url);
-    for (var k = 0; k < chunk.length; k++) {
-      chunk[k].real = k < res.length ? res[k] : null;
-    }
-    onResult?.call();
-  }
-}

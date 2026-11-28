@@ -605,6 +605,9 @@ class WinCore {
   static int? _widgetPid;
 
   static const String _widgetScript = r'''param([int]$ParentPid = 0, [string]$Unit = 'bytes', [string]$PosFile = '')
+$ErrorActionPreference = 'Continue'
+$logFile = if ($PosFile -ne '') { Join-Path (Split-Path $PosFile -Parent) 'widget_error.log' } else { Join-Path $env:TEMP 'widget_error.log' }
+trap { try { ('{0}  {1}' -f (Get-Date), $_) | Add-Content -Path $logFile } catch {}; continue }
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
 [System.Windows.Forms.Application]::EnableVisualStyles()
@@ -845,38 +848,56 @@ $timer.Add_Tick({
   $f.Invalidate()
 })
 $timer.Start()
-[System.Windows.Forms.Application]::Run($f)
+try { [System.Windows.Forms.Application]::Run($f) } catch { try { ('{0}  run: {1}' -f (Get-Date), $_) | Add-Content -Path $logFile } catch {} }
 ''';
 
   /// Floating always-on-top speed meter (Windows). Shows the real speed of the network cards.
   static Future<void> startWidget({bool bits = false}) async {
     if (!Platform.isWindows) return;
     await stopWidget();
+    final log = File('$dataDir${Platform.pathSeparator}widget.log');
+    void note(String m) {
+      try {
+        log.writeAsStringSync('${DateTime.now().toIso8601String()}  $m\n', mode: FileMode.append);
+      } catch (_) {}
+    }
+
     try {
       final script = File('$dataDir${Platform.pathSeparator}speed_widget.ps1');
       // a BOM lets Windows PowerShell read the non-ASCII characters correctly
       script.writeAsBytesSync([0xEF, 0xBB, 0xBF, ...utf8.encode(_widgetScript)]);
-      final p = await Process.start(
-        'powershell',
-        [
-          '-NoProfile',
-          '-ExecutionPolicy',
-          'Bypass',
-          '-WindowStyle',
-          'Hidden',
-          '-File',
-          script.path,
-          '-ParentPid',
-          '$pid',
-          '-Unit',
-          bits ? 'bits' : 'bytes',
-          '-PosFile',
-          '$dataDir${Platform.pathSeparator}widget_pos.txt',
-        ],
-        mode: ProcessStartMode.detached,
-      );
+      final p = await Process.start('powershell', [
+        '-NoProfile',
+        '-ExecutionPolicy',
+        'Bypass',
+        '-STA',
+        '-WindowStyle',
+        'Hidden',
+        '-File',
+        script.path,
+        '-ParentPid',
+        '$pid',
+        '-Unit',
+        bits ? 'bits' : 'bytes',
+        '-PosFile',
+        '$dataDir${Platform.pathSeparator}widget_pos.txt',
+      ]);
       _widgetPid = p.pid;
-    } catch (_) {}
+      final out = StringBuffer();
+      void grab(List<int> d) {
+        if (out.length < 4000) out.write(utf8.decode(d, allowMalformed: true));
+      }
+
+      p.stdout.listen(grab, onError: (_) {});
+      p.stderr.listen(grab, onError: (_) {});
+      unawaited(p.exitCode.then((c) {
+        note('speed widget ended (exit code $c) ${out.toString().trim()}');
+        if (_widgetPid == p.pid) _widgetPid = null;
+      }));
+      note('speed widget started (pid ${p.pid})');
+    } catch (e) {
+      note('could not start the speed widget: $e');
+    }
   }
 
   static Future<void> stopWidget() async {
