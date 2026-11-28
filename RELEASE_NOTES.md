@@ -25,6 +25,8 @@
 
 - پینگ مثل Hiddify: زمان واقعی یک درخواست HTTP از داخل سرور (نه فقط اتصال TCP)، با چند آدرس تست؛ در انتخاب خودکار، آخرین سرور متصل‌شده تا وقتی دیگری واضح سریع‌تر نباشد حفظ می‌شود
 
+- تعویض سریع سرور خراب: اگر داده می‌رود ولی چیزی برنمی‌گردد، بعد از چند ثانیه یک بررسی سریع انجام می‌شود و در حالت اتوماتیک به سرور بعدیِ آماده می‌رود (سرور خراب ۱۰ دقیقه کنار می‌ماند)
+
 **English**
 - Always the newest Xray core (shown in Settings and on the home screen)
 - Windows (installer + portable) and macOS (dmg) versions
@@ -44,4 +46,5 @@
 - Fixed the usage card missing on some phones; account-info rows no longer show "n/a"
 - Server cards are more compact so more servers fit on the screen; the ping is shown without a pill
 - Ping like Hiddify: the real time of an HTTP request through the server (not just a TCP connect), with several test URLs; in automatic mode the last connected server is kept unless another one is clearly faster
+- Fast failover: when data goes out but nothing comes back, a quick check runs after a few seconds and automatic mode moves to the next ready server (the bad server is avoided for 10 minutes)
 

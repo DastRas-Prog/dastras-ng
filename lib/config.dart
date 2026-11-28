@@ -231,7 +231,7 @@ String buildConfig(Map<String, dynamic> ob, Store s, {List<Map<String, dynamic>>
     cfg['observatory'] = {
       'subjectSelector': ['proxy'],
       'probeUrl': s.testUrl,
-      'probeInterval': '30s',
+      'probeInterval': '20s',
       'enableConcurrency': true,
     };
   }

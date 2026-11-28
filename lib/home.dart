@@ -7,6 +7,7 @@ import 'dart:math' as math;
 import 'dart:ui' show AppExitResponse, FontFeature, ImageFilter;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:http/http.dart' as http;
 
 import 'announce.dart';
 import 'apps_page.dart';
@@ -303,6 +304,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
       connectedAt = null;
     }
     if (s == 'stopped' && status != 'stopped') _detectNet();
+    if (Platform.isAndroid) _watchHealth(s, t);
     if (_smartUsed && s.startsWith('error')) {
       _smartUsed = false;
       store.smartKeep = false; // this device/core did not accept the smart configuration
@@ -476,6 +478,8 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
       for (var i = 0; i < nodes.length; i++)
         if (!nodes[i].isInfo && nodes[i].stat != null && nodes[i].stat!.ok == 0) i
     ];
+    final unpen = cand.where((i) => !_penalized(nodes[i])).toList();
+    if (unpen.isNotEmpty) cand = unpen;
     cand = cand.take(5).toList();
     // a silent TCP port does not mean a dead server (QUIC/HTTP3 transports): let a few compete in the real test
     if (!isDesktop) cand.addAll(tcpDead.where((i) => !cand.contains(i)).take(3));
@@ -632,6 +636,87 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
   }
 
   bool _liveSort = false;
+
+  // ---------- fast failover: a dead server is replaced within seconds ----------
+  int _stall = 0; // seconds of "we send but nothing comes back"
+  bool _probing = false;
+  DateTime _lastFailover = DateTime.fromMillisecondsSinceEpoch(0);
+  final Map<String, DateTime> _penalty = {}; // server key -> avoided until
+
+  bool _penalized(Node n) {
+    final u = _penalty[n.key];
+    return u != null && u.isAfter(DateTime.now());
+  }
+
+  /// Xray itself cannot move on after a failed connection, so the app watches for it:
+  /// data goes out but nothing comes back -> one quick check through the tunnel -> next server.
+  void _watchHealth(String s, Traffic t) {
+    if (s != 'running' || preparing || _probing || store.perAppMode == 'include') {
+      _stall = 0;
+      return;
+    }
+    if (t.up > 200 && t.down < 100) {
+      _stall++;
+    } else {
+      _stall = 0;
+    }
+    if (_stall >= 6) {
+      _stall = 0;
+      _probeAndFailover();
+    }
+  }
+
+  Future<bool> _tunnelAlive() async {
+    try {
+      final r = await http.get(Uri.parse('http://connectivitycheck.gstatic.com/generate_204')).timeout(const Duration(seconds: 4));
+      return r.statusCode == 204 || r.statusCode == 200;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<void> _probeAndFailover() async {
+    if (_probing) return;
+    _probing = true;
+    try {
+      var ok = false;
+      for (var k = 0; k < 2 && !ok; k++) {
+        ok = await _tunnelAlive();
+        if (!ok) await Future.delayed(const Duration(seconds: 2));
+      }
+      if (ok || !mounted) return;
+      final net = await Core.network();
+      if (net.type == 'none') return; // the phone itself has no internet: the server is not to blame
+      if (DateTime.now().difference(_lastFailover) < const Duration(seconds: 30)) return;
+      if (store.nodes.isEmpty || store.selected >= store.nodes.length) return;
+      _lastFailover = DateTime.now();
+      final cur = store.nodes[store.selected];
+      _penalty[cur.key] = DateTime.now().add(const Duration(minutes: 10));
+      if (!store.autoSelect) {
+        _toast(tr('server_down')); // the user chose this server by hand: only tell them
+        return;
+      }
+      // the servers kept ready come first, then the rest by speed
+      final all = [
+        for (var i = 0; i < store.nodes.length; i++)
+          if (i != store.selected && !store.nodes[i].isInfo && !_penalized(store.nodes[i])) i
+      ];
+      final ready = <int>[
+        for (final o in _smartPool)
+          for (final i in all)
+            if (identical(store.nodes[i].ob, o)) i
+      ];
+      final rest = all.where((i) => !ready.contains(i)).toList()..sort(_byDelay);
+      final order = [...ready, ...rest];
+      if (order.isEmpty) return;
+      final pick = order.first;
+      _smartPool.removeWhere((o) => identical(o, store.nodes[pick].ob) || identical(o, cur.ob));
+      _toast('${tr('failover')} ${store.nodes[pick].name}');
+      await _select(pick, user: false);
+    } finally {
+      _probing = false;
+    }
+  }
   List<Map<String, dynamic>> _smartPool = [];
   bool _smartUsed = false;
 

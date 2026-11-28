@@ -221,6 +221,8 @@ const _fa = {
   'smart_on': 'هوشمند (سرورهای آماده)',
   'smart_failed': 'حالت هوشمند روی این دستگاه کار نکرد و خاموش شد؛ دوباره وصل شوید.',
   'usage_unknown': 'مصرف اشتراک مشخص نیست (ساب هنوز به‌روز نشده یا پنل اطلاعات حجم نفرستاده). برای تلاش دوباره، دکمه‌ی به‌روزرسانی را بزنید.',
+  'failover': 'سرور جواب نمی‌داد؛ تعویض شد به',
+  'server_down': 'این سرور جواب نمی‌دهد؛ یک سرور دیگر را انتخاب کنید یا حالت اتوماتیک را بزنید.',
 };
 
 const _en = {
@@ -417,4 +419,6 @@ const _en = {
   'smart_on': 'Smart (servers ready)',
   'smart_failed': 'Smart mode did not work on this device and was turned off; connect again.',
   'usage_unknown': 'Subscription usage is unknown (not updated yet, or the panel did not send it). Tap refresh to try again.',
+  'failover': 'Server stopped answering; switched to',
+  'server_down': 'This server is not answering; pick another one or switch to automatic mode.',
 };
