@@ -31,6 +31,10 @@
 
 - تست سرعت سریع مثل Hiddify: همه‌ی سرورها هم‌زمان و داخل یک هسته‌ی موقت تست می‌شوند و نتیجه‌ی هر کدام همان لحظه می‌آید؛ انتخاب خودکار از همین اعداد استفاده می‌کند، پس همیشه سریع‌ترین سرور را وصل می‌کند
 
+- تست و انتخاب خودکار دوباره بر پایه‌ی پینگ TCP (همان عددی که در لیست دیده می‌شود)؛ همراه اول ترجیحاً سرورهای شماره ۱ و ایرانسل و وای‌فای/ADSL ترجیحاً شماره ۲
+- سرورهای فعال و آماده‌ی اتصال هوشمند با برچسب «آماده» و فهرست زیر دکمه‌ی اتصال نشان داده می‌شوند
+- با زدن «اتوماتیک» وقتی وصل هستید، برنامه خودش قطع می‌کند و با بهترین سرور دوباره وصل می‌شود
+
 **English**
 - Always the newest Xray core (shown in Settings and on the home screen)
 - Windows (installer + portable) and macOS (dmg) versions
@@ -53,4 +57,7 @@
 - Fast failover: when data goes out but nothing comes back, a quick check runs after a few seconds and automatic mode moves to the next ready server (the bad server is avoided for 10 minutes)
 - Smart connection "stable style": stays on the same server and moves to the best ready one only when it dies, with no hopping between servers of similar speed (can be changed in Settings)
 - Fast Hiddify-style test: all servers are measured in parallel inside one temporary core and each result appears at once; automatic mode uses the same numbers, so it always connects to the fastest server
+- Test and automatic choice are TCP-based again (the same number the list shows); Hamrah-e-Aval prefers servers ending in 1, Irancell and Wi-Fi/ADSL prefer servers ending in 2
+- The active and ready servers of the smart connection are shown with a "Ready" tag and a list under the connect button
+- Tapping "Automatic" while connected now disconnects and reconnects to the best server by itself
 

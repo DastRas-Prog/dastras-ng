@@ -224,6 +224,9 @@ const _fa = {
   'failover': 'سرور جواب نمی‌داد؛ تعویض شد به',
   'server_down': 'این سرور جواب نمی‌دهد؛ یک سرور دیگر را انتخاب کنید یا حالت اتوماتیک را بزنید.',
   'opt_smart_stable': 'سبک پایدار: روی همان سرور بمان و فقط وقتی خراب شد به سرور آماده برو (بدون جابه‌جایی مدام بین سرورهای هم‌سرعت)',
+  'standby_tag': 'آماده',
+  'active_tag': 'فعال',
+  'smart_list': 'سرورهای اتصال هوشمند',
 };
 
 const _en = {
@@ -423,4 +426,7 @@ const _en = {
   'failover': 'Server stopped answering; switched to',
   'server_down': 'This server is not answering; pick another one or switch to automatic mode.',
   'opt_smart_stable': 'Stable style: stay on the same server and move to a ready one only when it dies (no hopping between servers of similar speed)',
+  'standby_tag': 'Ready',
+  'active_tag': 'Active',
+  'smart_list': 'Smart connection servers',
 };

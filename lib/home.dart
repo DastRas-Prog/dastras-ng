@@ -460,88 +460,57 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
 
   /// TCP-tests every server (fast, parallel), then runs a real delay test on the
   /// best candidates and picks the lowest delay, penalising unstable ones.
+  /// What the phone is connected with: mci | irancell | rightel | cell | wired (Wi-Fi / ADSL) | '' (unknown).
+  Future<String> _kindNow() async {
+    try {
+      final n = await Core.network();
+      if (n.type == 'cellular') {
+        if (n.plmn == '43211') return 'mci';
+        if (n.plmn == '43235') return 'irancell';
+        if (n.plmn == '43220') return 'rightel';
+        return 'cell';
+      }
+      return n.type == 'none' ? '' : 'wired';
+    } catch (_) {
+      return '';
+    }
+  }
+
+  int? _tail(Node n) {
+    final m = RegExp(r'(\d+)\s*$').firstMatch(n.name.trim());
+    return m == null ? null : int.tryParse(m.group(1)!);
+  }
+
+  /// Picks the server with the best TCP ping (the same number the list shows), with a soft preference:
+  /// Hamrah-e-Aval likes servers ending in 1; Irancell and Wi-Fi/ADSL like servers ending in 2.
+  /// The 4 next best servers are kept ready (smart mode).
   Future<void> _autoSelect() async {
     final nodes = store.nodes;
     _smartPool = [];
-    // fast path (Android): all servers measured in parallel through one temporary Xray instance
-    if (!isDesktop) {
-      final ok = await pingAllReal(nodes, store, budget: const Duration(seconds: 9), onResult: () {
-        if (mounted) setState(() {});
-      });
-      if (cancel) return;
-      if (ok) {
-        final ranked = <int>[
-          for (var i = 0; i < nodes.length; i++)
-            if (!nodes[i].isInfo && nodes[i].real != null && !_penalized(nodes[i])) i
-        ]..sort((a, b) => nodes[a].real!.compareTo(nodes[b].real!));
-        if (ranked.isNotEmpty) {
-          var best = ranked.first;
-          // keep the server used last time unless another one is clearly faster (20 ms and 30 %)
-          final li = nodes.indexWhere((n) => n.key == store.lastKey);
-          if (li >= 0 && nodes[li].real != null && !nodes[li].isInfo) {
-            final top = nodes[best].real!;
-            if (nodes[li].real! <= top + math.max(20, (top * 0.3).round())) best = li;
-          }
-          _smartPool = [
-            for (final i in ranked)
-              if (i != best) nodes[i].ob
-          ].take(math.max(1, store.keepTop - 1)).toList();
-          store.selected = best;
-          await store.save();
-          if (mounted) setState(() {});
-          return;
-        }
-      }
-    }
-    await tcpPingAll(nodes, samples: 2);
+    await tcpPingAll(nodes, samples: 3);
     if (cancel) return;
-
-    var cand = <int>[
-      for (var i = 0; i < nodes.length; i++)
-        if (!nodes[i].isInfo && (nodes[i].stat == null || nodes[i].stat!.ok > 0)) i
-    ];
-    if (cand.isEmpty) cand = List<int>.generate(nodes.length, (i) => i).where((i) => !nodes[i].isInfo).toList();
-    if (cand.isEmpty) return;
-
-    cand.sort((a, b) => (nodes[a].stat?.score ?? 5000).compareTo(nodes[b].stat?.score ?? 5000));
-    final tcpDead = <int>[
-      for (var i = 0; i < nodes.length; i++)
-        if (!nodes[i].isInfo && nodes[i].stat != null && nodes[i].stat!.ok == 0) i
-    ];
-    final unpen = cand.where((i) => !_penalized(nodes[i])).toList();
-    if (unpen.isNotEmpty) cand = unpen;
-    cand = cand.take(5).toList();
-    // a silent TCP port does not mean a dead server (QUIC/HTTP3 transports): let a few compete in the real test
-    if (!isDesktop) cand.addAll(tcpDead.where((i) => !cand.contains(i)).take(3));
-
-    int best = cand.first;
+    final kind = await _kindNow();
+    final want = kind == 'mci' ? 1 : ((kind == 'irancell' || kind == 'wired') ? 2 : 0);
     final scored = <(double, int)>[];
-    try {
-      final real = await pingBatch(cand.map((i) => nodes[i].ob).toList(), store.testUrl);
-      var bestScore = double.infinity;
-      for (var k = 0; k < cand.length; k++) {
-        final n = nodes[cand[k]];
-        n.real = real[k];
-        if (real[k] == null) continue;
-        final jitter = n.stat == null ? 0 : (n.stat!.max - n.stat!.min);
-        final score = real[k]! + jitter * 2.0 + ((n.stat?.ok ?? 1) == 0 ? 0 : ((n.stat?.total ?? 0) - (n.stat?.ok ?? 0))) * 500;
-        scored.add((score, cand[k]));
-        if (score < bestScore) {
-          bestScore = score;
-          best = cand[k];
-        }
-      }
-    } catch (_) {}
-    // the other fast servers stay ready next to the best one (smart mode)
+    for (var i = 0; i < nodes.length; i++) {
+      final n = nodes[i];
+      if (n.isInfo || _penalized(n)) continue;
+      final st = n.stat;
+      if (st == null || st.ok == 0) continue; // did not answer
+      // mostly the lowest ping shown in the list; packet loss and big jitter add a penalty
+      var score = st.min.toDouble() + (st.total - st.ok) * 800 + (st.max - st.min) * 0.5;
+      if (want != 0 && _tail(n) == want) score = math.min(score * 0.8, score - 12);
+      scored.add((score, i));
+    }
+    if (scored.isEmpty) return; // nothing answered: keep the current choice
     scored.sort((a, b) => a.$1.compareTo(b.$1));
-    if (scored.isNotEmpty && store.lastKey.isNotEmpty) {
-      final lastIdx = nodes.indexWhere((n) => n.key == store.lastKey);
-      double? lastScore;
+    var best = scored.first.$2;
+    // keep the server used last time unless another one is clearly better (20 ms and 30 %)
+    final li = nodes.indexWhere((n) => n.key == store.lastKey);
+    if (li >= 0) {
       for (final e in scored) {
-        if (e.$2 == lastIdx) lastScore = e.$1;
+        if (e.$2 == li && e.$1 <= scored.first.$1 + math.max(20.0, scored.first.$1 * 0.3)) best = li;
       }
-      final top = scored.first.$1;
-      if (lastScore != null && lastScore <= top + math.max(20.0, top * 0.3)) best = lastIdx;
     }
     _smartPool = [
       for (final e in scored)
@@ -976,14 +945,61 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
   }
 
   Widget _smartChip() {
-    if (!(running && _smartUsed)) return const SizedBox.shrink();
+    if (!(store.autoSelect && store.smartKeep && _smartPool.isNotEmpty)) return const SizedBox.shrink();
     return Padding(
       padding: const EdgeInsets.only(top: 6),
-      child: Row(mainAxisSize: MainAxisSize.min, children: [
-        Icon(Icons.bolt_rounded, size: 16, color: Pal.orange),
-        const SizedBox(width: 6),
-        Text('${tr('smart_on')} · ${_smartPool.length + 1}', style: TextStyle(fontSize: 12.5, color: Pal.t3)),
-      ]),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(10),
+        onTap: _smartSheet,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+          child: Row(mainAxisSize: MainAxisSize.min, children: [
+            Icon(Icons.bolt_rounded, size: 16, color: Pal.orange),
+            const SizedBox(width: 6),
+            Text('${tr('smart_on')} · ${_smartPool.length + 1}', style: TextStyle(fontSize: 12.5, color: Pal.t3)),
+            Icon(Icons.expand_more_rounded, size: 16, color: Pal.t3),
+          ]),
+        ),
+      ),
+    );
+  }
+
+  /// The server in use and the ones waiting next to it.
+  void _smartSheet() {
+    final rows = <(Node, bool)>[];
+    if (store.nodes.isNotEmpty && store.selected < store.nodes.length) rows.add((store.nodes[store.selected], true));
+    for (final o in _smartPool) {
+      for (final n in store.nodes) {
+        if (identical(n.ob, o)) rows.add((n, false));
+      }
+    }
+    showModalBottomSheet(
+      context: context,
+      backgroundColor: Pal.dialog,
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(26))),
+      builder: (ctx) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(18, 16, 18, 16),
+          child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text(tr('smart_list'), style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700, color: Pal.t1)),
+            const SizedBox(height: 10),
+            for (final r in rows)
+              ListTile(
+                dense: true,
+                contentPadding: EdgeInsets.zero,
+                leading: FlagIcon(r.$1.countryCode, size: 26),
+                title: Text(r.$1.name, style: TextStyle(fontWeight: FontWeight.w600, color: Pal.t1)),
+                subtitle: Text(r.$1.subtitle, style: TextStyle(fontSize: 11, color: Pal.t4)),
+                trailing: Row(mainAxisSize: MainAxisSize.min, children: [
+                  if (r.$1.delay != null) Text('${r.$1.delay}ms', textDirection: TextDirection.ltr, style: TextStyle(color: Pal.t2)),
+                  const SizedBox(width: 8),
+                  Text(r.$2 ? tr('active_tag') : tr('standby_tag'),
+                      style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: r.$2 ? Pal.green : Pal.accent)),
+                ]),
+              ),
+          ]),
+        ),
+      ),
     );
   }
 
@@ -1074,10 +1090,27 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
         selected: {store.autoSelect},
         onSelectionChanged: (v) async {
           HapticFeedback.selectionClick();
+          final wasManual = !store.autoSelect;
           store.autoSelect = v.first;
           await store.save();
           if (mounted) setState(() {});
-          if (!v.first) _goTab(1); // manual: pick the server yourself
+          if (!v.first) {
+            _goTab(1); // manual: pick the server yourself
+            return;
+          }
+          if (wasManual && (running || starting) && !preparing) {
+            // automatic needs a fresh choice: disconnect, test, connect to the best one
+            await Core.stop();
+            for (var i = 0; i < 25; i++) {
+              if ((await Core.status()) == 'stopped') break;
+              await Future.delayed(const Duration(milliseconds: 150));
+            }
+            status = 'stopped';
+            if (mounted) {
+              setState(() {});
+              await _toggle();
+            }
+          }
         },
       ),
     );
@@ -2053,6 +2086,13 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
                           overflow: TextOverflow.ellipsis,
                           style: TextStyle(fontSize: 14.5, fontWeight: FontWeight.w600, color: Pal.t1)),
                     ),
+                    if (store.autoSelect && !n.isInfo && _smartPool.any((o) => identical(o, n.ob)))
+                      Container(
+                        margin: const EdgeInsetsDirectional.only(start: 6),
+                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+                        decoration: BoxDecoration(color: Pal.accent.withValues(alpha: 0.15), borderRadius: BorderRadius.circular(8)),
+                        child: Text(tr('standby_tag'), style: TextStyle(fontSize: 10, fontWeight: FontWeight.w600, color: Pal.accent)),
+                      ),
                   ]),
                   Text(n.subtitle, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 10.5, color: Pal.t4)),
                 ]),

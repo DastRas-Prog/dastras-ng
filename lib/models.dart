@@ -28,7 +28,7 @@ class TcpStat {
 }
 
 class Node {
-  static String pingMode = 'real'; // tcp | real
+  static String pingMode = 'tcp'; // tcp | real
 
   final Map<String, dynamic> ob;
   final String src; // 'sub' or 'manual'
@@ -304,10 +304,14 @@ class Store {
     connectOnOpen = _p.getBool('connectOnOpen') ?? false;
     clipboardWatch = _p.getBool('clipboardWatch') ?? true;
     httpsOnly = _p.getBool('httpsOnly') ?? true;
-    pingMode = _p.getString('pingMode') ?? 'real';
+    pingMode = _p.getString('pingMode') ?? 'tcp';
     if (!(_p.getBool('pingMig3') ?? false)) {
       pingMode = 'real';
       _p.setBool('pingMig3', true);
+    }
+    if (!(_p.getBool('pingMig4') ?? false)) {
+      pingMode = 'tcp'; // the TCP test is back as the default
+      _p.setBool('pingMig4', true);
     }
     testUrl = _p.getString('testUrl') ?? 'http://connectivitycheck.gstatic.com/generate_204';
     dns = _p.getString('dns') ?? 'google';
