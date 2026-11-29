@@ -317,8 +317,9 @@ class WinCore {
         for (final e in (j['stat'] as List? ?? const [])) {
           final n = '${(e as Map)['name']}';
           final v = int.tryParse('${e['value']}') ?? 0;
-          if (n.startsWith('outbound>>>proxy') && n.endsWith('>>>traffic>>>downlink')) d += v;
-          if (n.startsWith('outbound>>>proxy') && n.endsWith('>>>traffic>>>uplink')) u += v;
+          final mine = n.startsWith('outbound>>>proxy') || n.startsWith('outbound>>>standby');
+          if (mine && n.endsWith('>>>traffic>>>downlink')) d += v;
+          if (mine && n.endsWith('>>>traffic>>>uplink')) u += v;
         }
         if (_firstStat) {
           _lastDown = d;

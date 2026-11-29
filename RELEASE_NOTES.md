@@ -27,6 +27,10 @@
 
 - تعویض سریع سرور خراب: اگر داده می‌رود ولی چیزی برنمی‌گردد، بعد از چند ثانیه یک بررسی سریع انجام می‌شود و در حالت اتوماتیک به سرور بعدیِ آماده می‌رود (سرور خراب ۱۰ دقیقه کنار می‌ماند)
 
+- اتصال هوشمند «سبک پایدار»: روی همان سرور می‌ماند و فقط وقتی خراب شد به بهترین سرور آماده می‌رود، بدون جابه‌جایی مدام بین سرورهای هم‌سرعت (قابل تغییر در تنظیمات)
+
+- تست سرعت سریع مثل Hiddify: همه‌ی سرورها هم‌زمان و داخل یک هسته‌ی موقت تست می‌شوند و نتیجه‌ی هر کدام همان لحظه می‌آید؛ انتخاب خودکار از همین اعداد استفاده می‌کند، پس همیشه سریع‌ترین سرور را وصل می‌کند
+
 **English**
 - Always the newest Xray core (shown in Settings and on the home screen)
 - Windows (installer + portable) and macOS (dmg) versions
@@ -47,4 +51,6 @@
 - Server cards are more compact so more servers fit on the screen; the ping is shown without a pill
 - Ping like Hiddify: the real time of an HTTP request through the server (not just a TCP connect), with several test URLs; in automatic mode the last connected server is kept unless another one is clearly faster
 - Fast failover: when data goes out but nothing comes back, a quick check runs after a few seconds and automatic mode moves to the next ready server (the bad server is avoided for 10 minutes)
+- Smart connection "stable style": stays on the same server and moves to the best ready one only when it dies, with no hopping between servers of similar speed (can be changed in Settings)
+- Fast Hiddify-style test: all servers are measured in parallel inside one temporary core and each result appears at once; automatic mode uses the same numbers, so it always connects to the fastest server
 

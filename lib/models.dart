@@ -152,6 +152,7 @@ class Store {
   Map<String, Map<String, dynamic>> subMeta = {};
   bool showNet = true;
   bool smartKeep = true; // automatic mode keeps the best servers ready
+  bool smartStable = true; // stay on one server; move only when it is dead (no flip-flopping)
   int keepTop = 5;
   Set<String> collapsed = {}; // folded subscription sections
   bool speedWidget = true; // Windows: floating speed meter
@@ -315,6 +316,7 @@ class Store {
     showSystemApps = _p.getBool('showSystemApps') ?? !isDesktop;
     showNet = _p.getBool('showNet') ?? true;
     smartKeep = _p.getBool('smartKeep') ?? true;
+    smartStable = _p.getBool('smartStable') ?? true;
     keepTop = _p.getInt('keepTop') ?? 5;
     collapsed = (_p.getStringList('collapsed') ?? const <String>[]).toSet();
     speedWidget = _p.getBool('speedWidget') ?? true;
@@ -396,6 +398,7 @@ class Store {
     await _p.setBool('showSystemApps', showSystemApps);
     await _p.setBool('showNet', showNet);
     await _p.setBool('smartKeep', smartKeep);
+    await _p.setBool('smartStable', smartStable);
     await _p.setInt('keepTop', keepTop);
     await _p.setStringList('collapsed', collapsed.toList());
     await _p.setBool('speedWidget', speedWidget);

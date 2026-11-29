@@ -463,6 +463,36 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
   Future<void> _autoSelect() async {
     final nodes = store.nodes;
     _smartPool = [];
+    // fast path (Android): all servers measured in parallel through one temporary Xray instance
+    if (!isDesktop) {
+      final ok = await pingAllReal(nodes, store, budget: const Duration(seconds: 9), onResult: () {
+        if (mounted) setState(() {});
+      });
+      if (cancel) return;
+      if (ok) {
+        final ranked = <int>[
+          for (var i = 0; i < nodes.length; i++)
+            if (!nodes[i].isInfo && nodes[i].real != null && !_penalized(nodes[i])) i
+        ]..sort((a, b) => nodes[a].real!.compareTo(nodes[b].real!));
+        if (ranked.isNotEmpty) {
+          var best = ranked.first;
+          // keep the server used last time unless another one is clearly faster (20 ms and 30 %)
+          final li = nodes.indexWhere((n) => n.key == store.lastKey);
+          if (li >= 0 && nodes[li].real != null && !nodes[li].isInfo) {
+            final top = nodes[best].real!;
+            if (nodes[li].real! <= top + math.max(20, (top * 0.3).round())) best = li;
+          }
+          _smartPool = [
+            for (final i in ranked)
+              if (i != best) nodes[i].ob
+          ].take(math.max(1, store.keepTop - 1)).toList();
+          store.selected = best;
+          await store.save();
+          if (mounted) setState(() {});
+          return;
+        }
+      }
+    }
     await tcpPingAll(nodes, samples: 2);
     if (cancel) return;
 
@@ -762,9 +792,14 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
         if (running || starting) {
           _toast(tr('disconnect_first'));
         } else {
-          await pingReal(store.nodes, store.testUrl, onResult: () {
+          final fast = await pingAllReal(store.nodes, store, budget: const Duration(seconds: 18), onResult: () {
             if (mounted) setState(() {});
           });
+          if (!fast) {
+            await pingReal(store.nodes, store.testUrl, onResult: () {
+              if (mounted) setState(() {});
+            });
+          }
         }
       }
       if (store.nodes.any((n) => !n.isInfo && n.delay != null)) {

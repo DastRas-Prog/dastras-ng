@@ -142,7 +142,8 @@ String buildConfig(Map<String, dynamic> ob, Store s, {List<Map<String, dynamic>>
         final m = Map<String, dynamic>.from(o as Map);
         if (m['tag'] == 'proxy') {
           k++;
-          m['tag'] = 'proxy-$k';
+          // stable style: the extra servers are standbys (not part of the balancer's pick list)
+          m['tag'] = '${s.smartStable ? 'standby' : 'proxy'}-$k';
           outbounds.add(m);
         } else if (!outbounds.any((e) => e['tag'] == m['tag'])) {
           outbounds.add(m);
@@ -220,16 +221,25 @@ String buildConfig(Map<String, dynamic> ob, Store s, {List<Map<String, dynamic>>
     'routing': {'domainStrategy': s.bypassIran ? 'IPIfNonMatch' : 'AsIs', 'rules': rules},
   };
   if (useSmart) {
+    // stable: stay on the chosen server and only move to the best standby when it is seen dead (no flip-flopping)
+    // fast:   always use the lowest-ping server (may hop between servers of similar speed)
     (cfg['routing'] as Map)['balancers'] = [
-      {
-        'tag': 'smart',
-        'selector': ['proxy'],
-        'strategy': {'type': 'leastPing'},
-        'fallbackTag': 'proxy',
-      }
+      s.smartStable
+          ? {
+              'tag': 'smart',
+              'selector': ['proxy'],
+              'strategy': {'type': 'random'},
+              'fallbackTag': 'standby-1',
+            }
+          : {
+              'tag': 'smart',
+              'selector': ['proxy'],
+              'strategy': {'type': 'leastPing'},
+              'fallbackTag': 'proxy',
+            }
     ];
     cfg['observatory'] = {
-      'subjectSelector': ['proxy'],
+      'subjectSelector': s.smartStable ? ['proxy', 'standby'] : ['proxy'],
       'probeUrl': s.testUrl,
       'probeInterval': '20s',
       'enableConcurrency': true,

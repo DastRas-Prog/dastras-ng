@@ -223,6 +223,7 @@ const _fa = {
   'usage_unknown': 'مصرف اشتراک مشخص نیست (ساب هنوز به‌روز نشده یا پنل اطلاعات حجم نفرستاده). برای تلاش دوباره، دکمه‌ی به‌روزرسانی را بزنید.',
   'failover': 'سرور جواب نمی‌داد؛ تعویض شد به',
   'server_down': 'این سرور جواب نمی‌دهد؛ یک سرور دیگر را انتخاب کنید یا حالت اتوماتیک را بزنید.',
+  'opt_smart_stable': 'سبک پایدار: روی همان سرور بمان و فقط وقتی خراب شد به سرور آماده برو (بدون جابه‌جایی مدام بین سرورهای هم‌سرعت)',
 };
 
 const _en = {
@@ -421,4 +422,5 @@ const _en = {
   'usage_unknown': 'Subscription usage is unknown (not updated yet, or the panel did not send it). Tap refresh to try again.',
   'failover': 'Server stopped answering; switched to',
   'server_down': 'This server is not answering; pick another one or switch to automatic mode.',
+  'opt_smart_stable': 'Stable style: stay on the same server and move to a ready one only when it dies (no hopping between servers of similar speed)',
 };

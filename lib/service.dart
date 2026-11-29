@@ -3,6 +3,7 @@ import 'dart:io';
 import 'dart:typed_data' show BytesBuilder;
 import 'dart:math' as math;
 import 'package:http/http.dart' as http;
+import 'config.dart';
 import 'core.dart';
 import 'lang.dart';
 import 'models.dart';
@@ -488,3 +489,142 @@ Future<void> tcpPingAll(List<Node> nodes, {int samples = 2, void Function()? onR
   await Future.wait([for (var w = 0; w < math.min(concurrency, nodes.length); w++) worker()]);
 }
 
+// ---------- fast real test (like Hiddify's urltest) ----------
+
+Future<List<int>> _freePorts(int n) async {
+  final socks = <ServerSocket>[];
+  try {
+    for (var i = 0; i < n; i++) {
+      socks.add(await ServerSocket.bind(InternetAddress.loopbackIPv4, 0));
+    }
+    return [for (final k in socks) k.port];
+  } catch (_) {
+    return [];
+  } finally {
+    for (final k in socks) {
+      await k.close();
+    }
+  }
+}
+
+/// Every server runs side by side in ONE temporary Xray instance, each behind its own local port.
+Map<String, dynamic> _buildTestConfig(List<Node> nodes, List<int> idx, List<int> ports, Store s) {
+  final outbounds = <Map<String, dynamic>>[];
+  final inbounds = <Map<String, dynamic>>[];
+  final rules = <Map<String, dynamic>>[];
+  Object? dns;
+  for (var k = 0; k < idx.length; k++) {
+    final cfg = jsonDecode(buildConfig(nodes[idx[k]].ob, s)) as Map<String, dynamic>;
+    dns ??= cfg['dns'];
+    for (final o in (cfg['outbounds'] as List)) {
+      final m = Map<String, dynamic>.from(o as Map);
+      if (m['tag'] == 'proxy') {
+        m['tag'] = 't$k';
+        outbounds.add(m);
+      } else if (!outbounds.any((e) => e['tag'] == m['tag'])) {
+        outbounds.add(m);
+      }
+    }
+    inbounds.add({'tag': 'in$k', 'listen': '127.0.0.1', 'port': ports[k], 'protocol': 'http', 'settings': {}});
+    rules.add({'type': 'field', 'inboundTag': ['in$k'], 'outboundTag': 't$k'});
+  }
+  return {
+    'log': {'loglevel': 'none'},
+    if (dns != null) 'dns': dns,
+    'inbounds': inbounds,
+    'outbounds': outbounds,
+    'routing': {'domainStrategy': 'AsIs', 'rules': rules},
+  };
+}
+
+/// One warm-up request (opens the tunnel, not counted), then the best of two timed HTTP round trips.
+Future<int?> _httpDelay(int port, DateTime deadline) async {
+  const urls = ['http://cp.cloudflare.com/generate_204', 'http://connectivitycheck.gstatic.com/generate_204'];
+  final c = HttpClient()
+    ..findProxy = ((_) => 'PROXY 127.0.0.1:$port')
+    ..connectionTimeout = const Duration(seconds: 4);
+  Duration cap() {
+    final left = deadline.difference(DateTime.now()).inMilliseconds;
+    return Duration(milliseconds: left.clamp(400, 3500));
+  }
+
+  Future<int?> once(String url) async {
+    final sw = Stopwatch()..start();
+    try {
+      final req = await c.getUrl(Uri.parse(url)).timeout(cap());
+      final res = await req.close().timeout(cap());
+      await res.drain<void>();
+      if (res.statusCode != 204 && res.statusCode != 200) return null;
+      return sw.elapsedMilliseconds;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  try {
+    for (final u in urls) {
+      if (await once(u) == null) continue;
+      final a = await once(u);
+      final b = a == null ? null : await once(u);
+      final v = [a, b].whereType<int>().toList();
+      if (v.isNotEmpty) return v.reduce(math.min);
+    }
+    return null;
+  } finally {
+    c.close(force: true);
+  }
+}
+
+/// Measures all servers in parallel (24 at a time); every result is reported the moment it is known.
+/// Returns false if the temporary instance could not be started (the caller then uses the old method).
+Future<bool> pingAllReal(List<Node> nodes, Store s, {void Function()? onResult, Duration budget = const Duration(seconds: 12)}) async {
+  final idx = [
+    for (var i = 0; i < nodes.length; i++)
+      if (!nodes[i].isInfo && nodes[i].ob['_extra'] == null) i
+  ];
+  if (idx.isEmpty) return false;
+  final ports = await _freePorts(idx.length);
+  if (ports.length < idx.length) return false;
+  try {
+    final test = _buildTestConfig(nodes, idx, ports, s);
+    try {
+      await Core.invoke('stopXray', {});
+    } catch (_) {}
+    final r = await Core.invoke('runXray', {'xrayJson': jsonEncode(test)});
+    if (r['success'] != true) return false;
+    for (var t = 0; t < 30; t++) {
+      try {
+        final sk = await Socket.connect('127.0.0.1', ports.first, timeout: const Duration(milliseconds: 200));
+        sk.destroy();
+        break;
+      } catch (_) {
+        await Future.delayed(const Duration(milliseconds: 100));
+      }
+    }
+    final deadline = DateTime.now().add(budget);
+    var next = 0;
+    Future<void> worker() async {
+      while (true) {
+        final k = next++;
+        if (k >= idx.length) return;
+        final n = nodes[idx[k]];
+        if (DateTime.now().isAfter(deadline)) {
+          n.real = null;
+        } else {
+          n.real = await _httpDelay(ports[k], deadline);
+        }
+        n.tested = true;
+        onResult?.call();
+      }
+    }
+
+    await Future.wait([for (var w = 0; w < math.min(24, idx.length); w++) worker()]);
+    return true;
+  } catch (_) {
+    return false;
+  } finally {
+    try {
+      await Core.invoke('stopXray', {});
+    } catch (_) {}
+  }
+}
