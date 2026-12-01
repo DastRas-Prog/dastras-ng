@@ -1,4 +1,5 @@
 import 'dart:io' show Platform;
+import 'desktop_shell.dart';
 import 'platform.dart';
 
 import 'package:flutter/material.dart';
@@ -257,7 +258,7 @@ class _SettingsPageState extends State<SettingsPage> {
                           _switch(tr('opt_speed_widget'), s.speedWidget, (v) {
                             s.speedWidget = v;
                             if (v) {
-                              WinCore.startWidget(bits: s.speedBits);
+                              WinCore.startWidget(bits: s.speedBits, restart: true);
                             } else {
                               WinCore.stopWidget();
                             }
@@ -265,7 +266,7 @@ class _SettingsPageState extends State<SettingsPage> {
                         if (Platform.isWindows)
                           _switch(tr('opt_speed_bits'), s.speedBits, (v) {
                             s.speedBits = v;
-                            if (s.speedWidget) WinCore.startWidget(bits: v);
+                            if (s.speedWidget) WinCore.startWidget(bits: v, restart: true);
                           }, icon: Icons.swap_vert_rounded),
                         ListTile(
                           leading: Icon(Icons.folder_open_rounded, color: Pal.cyan),
@@ -273,6 +274,7 @@ class _SettingsPageState extends State<SettingsPage> {
                           onTap: () => WinCore.openLogs(),
                         ),
                         _note(tr('win_note')),
+                        _note(DesktopShell.active ? tr('tray_on') : tr('tray_off')),
                       ]),
                     _section(tr('app_update'), [
                       ListTile(

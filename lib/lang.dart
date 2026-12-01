@@ -227,6 +227,8 @@ const _fa = {
   'standby_tag': 'آماده',
   'active_tag': 'فعال',
   'smart_list': 'سرورهای اتصال هوشمند',
+  'tray_on': 'آیکن سینی فعال است: بستن پنجره، برنامه را در پس‌زمینه نگه می‌دارد (خروج کامل از منوی آیکن سینی).',
+  'tray_off': 'این بیلد بدون آیکن سینی ساخته شده؛ بستن پنجره برنامه را می‌بندد ولی نوار سرعت می‌ماند.',
 };
 
 const _en = {
@@ -429,4 +431,6 @@ const _en = {
   'standby_tag': 'Ready',
   'active_tag': 'Active',
   'smart_list': 'Smart connection servers',
+  'tray_on': 'Tray icon is active: closing the window keeps the app in the background (quit from the tray icon menu).',
+  'tray_off': 'This build has no tray icon; closing the window closes the app, but the speed widget stays.',
 };

@@ -132,8 +132,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
       // closing the window must always restore the user's proxy settings
       _exitListener = AppLifecycleListener(onExitRequested: () async {
         await Core.stop();
-        await WinCore.stopWidget();
-        return AppExitResponse.exit;
+        return AppExitResponse.exit; // the speed widget keeps running (it ends with Quit or when the app is killed)
       });
       // the core could not be revived: move on to the next server
       WinCore.onUnhealthy = () {
@@ -506,7 +505,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     scored.sort((a, b) => a.$1.compareTo(b.$1));
     var best = scored.first.$2;
     // keep the server used last time unless another one is clearly better (20 ms and 30 %)
-    final li = nodes.indexWhere((n) => n.key == store.lastKey);
+    final li = nodes.indexWhere((n) => n.key == store.lastAutoKey);
     if (li >= 0) {
       for (final e in scored) {
         if (e.$2 == li && e.$1 <= scored.first.$1 + math.max(20.0, scored.first.$1 * 0.3)) best = li;
@@ -517,6 +516,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
         if (e.$2 != best) nodes[e.$2].ob
     ].take(math.max(1, store.keepTop - 1)).toList();
     store.selected = best;
+    store.lastAutoKey = nodes[best].key;
     await store.save();
     if (mounted) setState(() {});
   }
@@ -944,6 +944,34 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     } catch (_) {}
   }
 
+  /// Round power button that floats above the tab bar on every page except Home (which has the big one).
+  Widget _floatPower() {
+    final busy = starting || preparing;
+    final color = running ? Pal.green : (busy ? Pal.orange : Pal.accent);
+    return Material(
+      color: Colors.transparent,
+      shape: const CircleBorder(),
+      child: InkWell(
+        customBorder: const CircleBorder(),
+        onTap: busy ? null : () => _toggle(),
+        child: Container(
+          width: 56,
+          height: 56,
+          alignment: Alignment.center,
+          decoration: BoxDecoration(
+            shape: BoxShape.circle,
+            color: Pal.card,
+            border: Border.all(color: color.withValues(alpha: 0.85), width: 2.2),
+            boxShadow: [BoxShadow(color: color.withValues(alpha: running ? 0.45 : 0.22), blurRadius: running ? 20 : 12, spreadRadius: 1)],
+          ),
+          child: busy
+              ? SizedBox(width: 24, height: 24, child: CircularProgressIndicator(strokeWidth: 2.6, color: color))
+              : Icon(Icons.power_settings_new_rounded, size: 30, color: color),
+        ),
+      ),
+    );
+  }
+
   Widget _smartChip() {
     if (!(store.autoSelect && store.smartKeep && _smartPool.isNotEmpty)) return const SizedBox.shrink();
     return Padding(
@@ -1310,6 +1338,13 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
                       bottom: 10 + MediaQuery.of(context).padding.bottom,
                       child: _navBar(),
                     ),
+                    // connect / disconnect from any page
+                    if (tab != 0)
+                      Positioned(
+                        left: 22,
+                        bottom: 88 + MediaQuery.of(context).padding.bottom,
+                        child: _floatPower(),
+                      ),
                   ]),
           ),
         ),

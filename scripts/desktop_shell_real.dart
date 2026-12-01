@@ -15,6 +15,7 @@ class DesktopShell with TrayListener, WindowListener {
   static Future<void> Function()? _onExit;
   static bool _connected = false;
   static bool _ready = false;
+  static bool active = false; // true when the tray icon and close-to-tray really work
 
   static Future<void> init({required bool startHidden}) async {
     try {
@@ -27,6 +28,7 @@ class DesktopShell with TrayListener, WindowListener {
       await trayManager.setToolTip('DastRas NG');
       await _menu();
       _ready = true;
+      active = true;
       if (startHidden) await windowManager.hide();
     } catch (_) {}
   }

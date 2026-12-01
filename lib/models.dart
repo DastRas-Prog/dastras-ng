@@ -148,6 +148,7 @@ class Store {
   List<String> subs = [];
   int selected = 0;
   String lastKey = ''; // the server the user was last connected to
+  String lastAutoKey = ''; // the server automatic mode picked last time (kept unless another is clearly better)
   /// Per subscription: {t: title, u: used, tot: total, e: expire}
   Map<String, Map<String, dynamic>> subMeta = {};
   bool showNet = true;
@@ -360,6 +361,7 @@ class Store {
       } catch (_) {}
     }
     lastKey = _p.getString('lastKey') ?? '';
+    lastAutoKey = _p.getString('lastAutoKey') ?? '';
     if (lastKey.isNotEmpty) {
       final li = nodes.indexWhere((n) => n.key == lastKey);
       if (li >= 0) selected = li;
@@ -376,6 +378,7 @@ class Store {
     await _p.setInt('selected', selected);
     await _p.setInt('updatedMs', updatedMs);
     await _p.setString('lastKey', lastKey);
+    await _p.setString('lastAutoKey', lastAutoKey);
     await _p.setString('lastClip', lastClip);
     await _p.setString('subTitle', subTitle);
     await _p.setString('perAppMode', perAppMode);

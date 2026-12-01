@@ -35,6 +35,11 @@
 - سرورهای فعال و آماده‌ی اتصال هوشمند با برچسب «آماده» و فهرست زیر دکمه‌ی اتصال نشان داده می‌شوند
 - با زدن «اتوماتیک» وقتی وصل هستید، برنامه خودش قطع می‌کند و با بهترین سرور دوباره وصل می‌شود
 
+- ویجت سرعت ویندوز: شیشه‌ای واقعی (محو‌شدگی پس‌زمینه)، انیمیشن نرم نوارها، تک‌نمونه؛ با بستن پنجره برنامه نمی‌بندد و فقط وقتی برنامه از حافظه حذف شود می‌رود
+- زدن «اتوماتیک» بعد از انتخاب دستی، دوباره سرورها را بر اساس پینگ انتخاب می‌کند (سرور دستی دیگر قفل نمی‌شود)
+
+- دکمه‌ی شناور وصل و قطع در همه‌ی صفحه‌ها (بالای نوار پایین) تا هر لحظه بتوانید وصل یا قطع کنید
+
 **English**
 - Always the newest Xray core (shown in Settings and on the home screen)
 - Windows (installer + portable) and macOS (dmg) versions
@@ -60,4 +65,7 @@
 - Test and automatic choice are TCP-based again (the same number the list shows); Hamrah-e-Aval prefers servers ending in 1, Irancell and Wi-Fi/ADSL prefer servers ending in 2
 - The active and ready servers of the smart connection are shown with a "Ready" tag and a list under the connect button
 - Tapping "Automatic" while connected now disconnects and reconnects to the best server by itself
+- Windows speed widget: real glass (blurred background), smooth bar animation, single instance; it stays when the window is closed and goes only when the app is removed from memory
+- Pressing "Automatic" after a manual choice picks by ping again (the manual server is no longer pinned)
+- A floating connect/disconnect button on every page (above the tab bar) so you can connect or disconnect at any moment
 

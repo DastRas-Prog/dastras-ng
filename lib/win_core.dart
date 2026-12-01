@@ -6,6 +6,7 @@ import 'dart:typed_data' show Uint8List;
 import 'package:http/http.dart' as http;
 
 import 'core.dart' show AppInfo;
+import 'desktop_shell.dart';
 import 'models.dart';
 import 'service.dart' show tcpStat;
 import 'share_links.dart';
@@ -605,10 +606,15 @@ class WinCore {
 
   static int? _widgetPid;
 
-  static const String _widgetScript = r'''param([int]$ParentPid = 0, [string]$Unit = 'bytes', [string]$PosFile = '')
+  static const String _widgetScript = r'''param([int]$ParentPid = 0, [string]$Unit = 'bytes', [string]$PosFile = '', [string]$AppExe = '')
 $ErrorActionPreference = 'Continue'
 $logFile = if ($PosFile -ne '') { Join-Path (Split-Path $PosFile -Parent) 'widget_error.log' } else { Join-Path $env:TEMP 'widget_error.log' }
 trap { try { ('{0}  {1}' -f (Get-Date), $_) | Add-Content -Path $logFile } catch {}; continue }
+
+# only one widget at a time (a second start simply ends)
+$created = $false
+$mutex = New-Object System.Threading.Mutex($true, 'DastRasNGSpeedWidget', [ref]$created)
+if (-not $created) { exit }
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
 [System.Windows.Forms.Application]::EnableVisualStyles()
@@ -693,80 +699,123 @@ function PingPoll {
   }
 }
 
-# ---------- window: small glass panel ----------
-$W = 184
-$H = 80
+# ---------- window: translucent glass panel (blurred background on Windows 10/11) ----------
+$W = 200
+$H = 76
 $f = New-Object System.Windows.Forms.Form
 $f.FormBorderStyle = 'None'
 $f.TopMost = $true
 $f.ShowInTaskbar = $false
 $f.StartPosition = 'Manual'
 $f.ClientSize = New-Object System.Drawing.Size($W, $H)
-$f.BackColor = $C::FromArgb(14, 20, 46)
-$f.Opacity = 0.93
-$f.Region = New-Object System.Drawing.Region((RoundRect (New-Object System.Drawing.Rectangle(0, 0, $W, $H)) 12))
+$f.BackColor = $C::Black
+$f.Region = New-Object System.Drawing.Region((RoundRect (New-Object System.Drawing.Rectangle(0, 0, $W, $H)) 18))
 try { $f.GetType().GetProperty('DoubleBuffered', [System.Reflection.BindingFlags]'Instance,NonPublic').SetValue($f, $true, $null) } catch {}
 
+$acrylicOk = $false
+try {
+  Add-Type -TypeDefinition @"
+using System;
+using System.Runtime.InteropServices;
+public static class DastrasGlass {
+  [StructLayout(LayoutKind.Sequential)] struct Accent { public int State; public int Flags; public int Color; public int Anim; }
+  [StructLayout(LayoutKind.Sequential)] struct Data { public int Attr; public IntPtr Ptr; public int Size; }
+  [DllImport("user32.dll")] static extern int SetWindowCompositionAttribute(IntPtr h, ref Data d);
+  public static void Blur(IntPtr h, int a, int r, int g, int b) {
+    Accent ac = new Accent();
+    ac.State = 4; ac.Flags = 2; ac.Color = (a << 24) | (b << 16) | (g << 8) | r;
+    int size = Marshal.SizeOf(ac);
+    IntPtr p = Marshal.AllocHGlobal(size);
+    Marshal.StructureToPtr(ac, p, false);
+    Data d = new Data();
+    d.Attr = 19; d.Ptr = p; d.Size = size;
+    SetWindowCompositionAttribute(h, ref d);
+    Marshal.FreeHGlobal(p);
+  }
+}
+"@
+  $acrylicOk = $true
+} catch {}
+$f.Add_Shown({ if ($acrylicOk) { try { [DastrasGlass]::Blur($f.Handle, 140, 14, 26, 60) } catch {} } })
+
+# drawing tools (created once)
 $fontB = New-Object System.Drawing.Font('Segoe UI Semibold', 9.5)
-$white = New-Object System.Drawing.SolidBrush($C::FromArgb(240, 245, 255))
+$fontN = New-Object System.Drawing.Font('Segoe UI Semibold', 10)
+$white = New-Object System.Drawing.SolidBrush($C::FromArgb(245, 248, 255))
+$shadow = New-Object System.Drawing.SolidBrush($C::FromArgb(130, 0, 0, 0))
 $sfRight = New-Object System.Drawing.StringFormat
 $sfRight.Alignment = [System.Drawing.StringAlignment]::Far
+$full = New-Object System.Drawing.Rectangle(0, 0, ($W - 1), ($H - 1))
+$pathBody = RoundRect $full 18
+$pathInner = RoundRect (New-Object System.Drawing.Rectangle(2, 2, ($W - 5), ($H - 5))) 16
+$brBody = New-Object System.Drawing.Drawing2D.LinearGradientBrush($full, $C::FromArgb(205, 44, 70, 134), $C::FromArgb(230, 8, 12, 34), [System.Drawing.Drawing2D.LinearGradientMode]::Vertical)
+$rcGloss = New-Object System.Drawing.Rectangle(0, 0, $W, 34)
+$brGloss = New-Object System.Drawing.Drawing2D.LinearGradientBrush($rcGloss, $C::FromArgb(100, 255, 255, 255), $C::FromArgb(4, 255, 255, 255), [System.Drawing.Drawing2D.LinearGradientMode]::Vertical)
+$penOuter = New-Object System.Drawing.Pen($C::FromArgb(225, 135, 170, 240), 1.2)
+$penInner = New-Object System.Drawing.Pen($C::FromArgb(45, 255, 255, 255), 1)
+$penGlow = New-Object System.Drawing.Pen($C::FromArgb(60, 255, 255, 255), 3)
+$penHi = New-Object System.Drawing.Pen($C::FromArgb(120, 255, 255, 255), 1)
+$track = New-Object System.Drawing.SolidBrush($C::FromArgb(70, 255, 255, 255))
+$bx = 28
+$bw = 110
+$bh = 12
+$gD = New-Object System.Drawing.Drawing2D.LinearGradientBrush((New-Object System.Drawing.Rectangle($bx, 30, $bw, $bh)), $C::FromArgb(255, 255, 205, 110), $C::FromArgb(255, 255, 110, 20), [System.Drawing.Drawing2D.LinearGradientMode]::Vertical)
+$gU = New-Object System.Drawing.Drawing2D.LinearGradientBrush((New-Object System.Drawing.Rectangle($bx, 53, $bw, $bh)), $C::FromArgb(255, 140, 250, 170), $C::FromArgb(255, 25, 160, 75), [System.Drawing.Drawing2D.LinearGradientMode]::Vertical)
+$brkD = New-Object System.Drawing.SolidBrush($C::FromArgb(255, 130, 60, 46))
+$brkU = New-Object System.Drawing.SolidBrush($C::FromArgb(255, 30, 100, 66))
+$sqD = New-Object System.Drawing.SolidBrush($C::FromArgb(255, 255, 150, 50))
+$sqU = New-Object System.Drawing.SolidBrush($C::FromArgb(255, 80, 232, 125))
+$brBlue = New-Object System.Drawing.SolidBrush($C::FromArgb(255, 90, 150, 255))
+$brArrowUp = New-Object System.Drawing.SolidBrush($C::FromArgb(255, 255, 160, 60))
+$brArrowDn = New-Object System.Drawing.SolidBrush($C::FromArgb(255, 80, 230, 125))
+$polyUp = @((New-Object System.Drawing.Point(13, 5)), (New-Object System.Drawing.Point(18, 11)), (New-Object System.Drawing.Point(15, 11)), (New-Object System.Drawing.Point(15, 20)), (New-Object System.Drawing.Point(11, 20)), (New-Object System.Drawing.Point(11, 11)), (New-Object System.Drawing.Point(8, 11)))
+$polyDn = @((New-Object System.Drawing.Point(26, 20)), (New-Object System.Drawing.Point(31, 14)), (New-Object System.Drawing.Point(28, 14)), (New-Object System.Drawing.Point(28, 5)), (New-Object System.Drawing.Point(24, 5)), (New-Object System.Drawing.Point(24, 14)), (New-Object System.Drawing.Point(21, 14)))
+
+# smooth bar values (0..1) that glide towards the real ones
+$script:dD = 0.0
+$script:pD = 0.0
+$script:dU = 0.0
+$script:pU = 0.0
+
+function DrawBar($g, [int]$y, [double]$cur, [double]$pk, $grad, $peakBrush, $sq) {
+  $rt = New-Object System.Drawing.Rectangle($bx, $y, $bw, $bh)
+  $g.FillPath($track, (RoundRect $rt 6))
+  $pw = [int]([Math]::Max(0.0, [Math]::Min(1.0, $pk)) * $bw)
+  $cw = [int]([Math]::Max(0.0, [Math]::Min(1.0, $cur)) * $bw)
+  if ($pw -gt 8) { $g.FillPath($peakBrush, (RoundRect (New-Object System.Drawing.Rectangle($bx, $y, $pw, $bh)) 6)) }
+  if ($cw -gt 8) {
+    $p = RoundRect (New-Object System.Drawing.Rectangle($bx, $y, $cw, $bh)) 6
+    $g.DrawPath($penGlow, $p)
+    $g.FillPath($grad, $p)
+    $g.DrawLine($penHi, ($bx + 5), ($y + 3), ($bx + $cw - 5), ($y + 3))
+  }
+  $g.FillRectangle($sq, 11, ($y + 2), 8, 8)
+}
 
 $f.Add_Paint({
   $g = $_.Graphics
   $g.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::AntiAlias
-  $g.TextRenderingHint = [System.Drawing.Text.TextRenderingHint]::ClearTypeGridFit
-  $full = New-Object System.Drawing.Rectangle(0, 0, ($W - 1), ($H - 1))
-  $path = RoundRect $full 12
-  # deep blue glass body
-  $bg = New-Object System.Drawing.Drawing2D.LinearGradientBrush($full, $C::FromArgb(255, 36, 56, 108), $C::FromArgb(255, 9, 14, 36), [System.Drawing.Drawing2D.LinearGradientMode]::Vertical)
-  $g.FillPath($bg, $path)
-  # light reflection on the upper part
-  $top = New-Object System.Drawing.Rectangle(0, 0, $W, 34)
-  $hl = New-Object System.Drawing.Drawing2D.LinearGradientBrush($top, $C::FromArgb(70, 255, 255, 255), $C::FromArgb(6, 255, 255, 255), [System.Drawing.Drawing2D.LinearGradientMode]::Vertical)
-  $g.SetClip($path)
-  $g.FillRectangle($hl, $top)
+  $g.TextRenderingHint = [System.Drawing.Text.TextRenderingHint]::AntiAliasGridFit
+  $g.FillPath($brBody, $pathBody)
+  $g.SetClip($pathBody)
+  $g.FillRectangle($brGloss, $rcGloss)
   $g.ResetClip()
-  $pen = New-Object System.Drawing.Pen($C::FromArgb(210, 120, 150, 220), 1)
-  $g.DrawPath($pen, $path)
-
-  # row 1: arrows, ping, connections
-  $o = New-Object System.Drawing.SolidBrush($C::FromArgb(255, 255, 150, 50))
-  $gr = New-Object System.Drawing.SolidBrush($C::FromArgb(255, 70, 220, 110))
-  $g.FillPolygon($o, @((New-Object System.Drawing.Point(11, 6)), (New-Object System.Drawing.Point(15, 12)), (New-Object System.Drawing.Point(12, 12)), (New-Object System.Drawing.Point(12, 20)), (New-Object System.Drawing.Point(10, 20)), (New-Object System.Drawing.Point(10, 12)), (New-Object System.Drawing.Point(7, 12))))
-  $g.FillPolygon($gr, @((New-Object System.Drawing.Point(20, 21)), (New-Object System.Drawing.Point(24, 15)), (New-Object System.Drawing.Point(21, 15)), (New-Object System.Drawing.Point(21, 7)), (New-Object System.Drawing.Point(19, 7)), (New-Object System.Drawing.Point(19, 15)), (New-Object System.Drawing.Point(16, 15))))
-  $g.DrawString($script:ping, $fontB, $white, 30, 4)
-  $blue = New-Object System.Drawing.SolidBrush($C::FromArgb(255, 80, 140, 255))
-  $g.FillRectangle($blue, 132, 10, 7, 7)
-  $g.DrawString([string]$script:conns, $fontB, $white, (New-Object System.Drawing.RectangleF(138, 4, 40, 18)), $sfRight)
-
-  # rows 2 and 3: bars (bright = now, dark = recent peak) and the numbers
-  $scaleD = [Math]::Max($script:pkD, 262144.0)
-  $scaleU = [Math]::Max($script:pkU, 131072.0)
-  $rows = @(
-    @(33, $script:dn, $script:pkD, $scaleD, $C::FromArgb(255, 255, 160, 70), $C::FromArgb(255, 255, 110, 30), $C::FromArgb(255, 120, 55, 45)),
-    @(55, $script:upv, $script:pkU, $scaleU, $C::FromArgb(255, 90, 235, 130), $C::FromArgb(255, 40, 170, 85), $C::FromArgb(255, 30, 95, 62))
-  )
-  foreach ($r in $rows) {
-    $y = [int]$r[0]
-    $bx = 24
-    $bw = 106
-    $track = New-Object System.Drawing.SolidBrush($C::FromArgb(70, 255, 255, 255))
-    $g.FillPath($track, (RoundRect (New-Object System.Drawing.Rectangle($bx, $y, $bw, 12)) 5))
-    $pw = [int]([Math]::Min(1.0, $r[2] / $r[3]) * $bw)
-    $cw = [int]([Math]::Min(1.0, $r[1] / $r[3]) * $bw)
-    if ($pw -gt 6) {
-      $g.FillPath((New-Object System.Drawing.SolidBrush($r[6])), (RoundRect (New-Object System.Drawing.Rectangle($bx, $y, $pw, 12)) 5))
-    }
-    if ($cw -gt 6) {
-      $rc = New-Object System.Drawing.Rectangle($bx, $y, $cw, 12)
-      $gb = New-Object System.Drawing.Drawing2D.LinearGradientBrush($rc, $r[4], $r[5], [System.Drawing.Drawing2D.LinearGradientMode]::Vertical)
-      $g.FillPath($gb, (RoundRect $rc 5))
-    }
-    $sq = New-Object System.Drawing.SolidBrush($r[5])
-    $g.FillRectangle($sq, 9, ($y + 2), 8, 8)
-    $g.DrawString((Short $r[1]), $fontB, $white, (New-Object System.Drawing.RectangleF(130, ($y - 4), 50, 18)), $sfRight)
-  }
+  $g.DrawPath($penOuter, $pathBody)
+  $g.DrawPath($penInner, $pathInner)
+  $g.FillPolygon($brArrowUp, $polyUp)
+  $g.FillPolygon($brArrowDn, $polyDn)
+  $g.DrawString($script:ping, $fontB, $shadow, 41, 5)
+  $g.DrawString($script:ping, $fontB, $white, 40, 4)
+  $g.FillRectangle($brBlue, 146, 9, 8, 8)
+  $g.DrawString([string]$script:conns, $fontB, $white, (New-Object System.Drawing.RectangleF(154, 4, 40, 18)), $sfRight)
+  DrawBar $g 30 $script:dD $script:pD $gD $brkD $sqD
+  DrawBar $g 53 $script:dU $script:pU $gU $brkU $sqU
+  $tD = Short $script:dn
+  $tU = Short $script:upv
+  $g.DrawString($tD, $fontN, $shadow, (New-Object System.Drawing.RectangleF(141, 27, 54, 20)), $sfRight)
+  $g.DrawString($tD, $fontN, $white, (New-Object System.Drawing.RectangleF(140, 26, 54, 20)), $sfRight)
+  $g.DrawString($tU, $fontN, $shadow, (New-Object System.Drawing.RectangleF(141, 50, 54, 20)), $sfRight)
+  $g.DrawString($tU, $fontN, $white, (New-Object System.Drawing.RectangleF(140, 49, 54, 20)), $sfRight)
 })
 
 # ---------- position: remembered, otherwise bottom-right just above the clock ----------
@@ -807,8 +856,19 @@ $f.Add_MouseUp({
 })
 
 $menu = New-Object System.Windows.Forms.ContextMenuStrip
-$item = $menu.Items.Add('Close')
-$item.Add_Click({ $f.Close() })
+$mOpen = $menu.Items.Add('Open DastRas NG')
+$mOpen.Add_Click({
+  try {
+    if ($ParentPid -gt 0 -and (Get-Process -Id $ParentPid -ErrorAction SilentlyContinue)) {
+      Add-Type -AssemblyName Microsoft.VisualBasic
+      [Microsoft.VisualBasic.Interaction]::AppActivate($ParentPid)
+    } elseif ($AppExe -ne '') {
+      Start-Process -FilePath $AppExe
+    }
+  } catch {}
+})
+$mClose = $menu.Items.Add('Close widget')
+$mClose.Add_Click({ $f.Close() })
 $f.ContextMenuStrip = $menu
 $tt = New-Object System.Windows.Forms.ToolTip
 
@@ -848,14 +908,27 @@ $timer.Add_Tick({
   }
   $f.Invalidate()
 })
+$anim = New-Object System.Windows.Forms.Timer
+$anim.Interval = 45
+$anim.Add_Tick({
+  $sD = [Math]::Max($script:pkD, 262144.0)
+  $sU = [Math]::Max($script:pkU, 131072.0)
+  $script:dD += ([Math]::Min(1.0, $script:dn / $sD) - $script:dD) * 0.28
+  $script:pD += ([Math]::Min(1.0, $script:pkD / $sD) - $script:pD) * 0.18
+  $script:dU += ([Math]::Min(1.0, $script:upv / $sU) - $script:dU) * 0.28
+  $script:pU += ([Math]::Min(1.0, $script:pkU / $sU) - $script:pU) * 0.18
+  $f.Invalidate()
+})
+$anim.Start()
 $timer.Start()
 try { [System.Windows.Forms.Application]::Run($f) } catch { try { ('{0}  run: {1}' -f (Get-Date), $_) | Add-Content -Path $logFile } catch {} }
+try { $mutex.ReleaseMutex() } catch {}
 ''';
 
   /// Floating always-on-top speed meter (Windows). Shows the real speed of the network cards.
-  static Future<void> startWidget({bool bits = false}) async {
+  static Future<void> startWidget({bool bits = false, bool restart = false}) async {
     if (!Platform.isWindows) return;
-    await stopWidget();
+    if (restart) await stopWidget();
     final log = File('$dataDir${Platform.pathSeparator}widget.log');
     void note(String m) {
       try {
@@ -877,11 +950,13 @@ try { [System.Windows.Forms.Application]::Run($f) } catch { try { ('{0}  run: {1
         '-File',
         script.path,
         '-ParentPid',
-        '$pid',
+        DesktopShell.active ? '$pid' : '0', // without the tray the widget lives on after the window is closed
         '-Unit',
         bits ? 'bits' : 'bytes',
         '-PosFile',
         '$dataDir${Platform.pathSeparator}widget_pos.txt',
+        '-AppExe',
+        Platform.resolvedExecutable,
       ]);
       _widgetPid = p.pid;
       final out = StringBuffer();
@@ -909,6 +984,14 @@ try { [System.Windows.Forms.Application]::Run($f) } catch { try { ('{0}  run: {1
         Process.killPid(p);
       } catch (_) {}
     }
+    // a widget started by an earlier run of the app
+    try {
+      await Process.run('powershell', [
+        '-NoProfile',
+        '-Command',
+        r'''Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" | Where-Object { $_.CommandLine -like '*speed_widget.ps1*' -and $_.ProcessId -ne $PID } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }''',
+      ]);
+    } catch (_) {}
   }
 
   /// Total bytes received / sent by the machine (all real network cards), or null if unknown.
