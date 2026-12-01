@@ -253,14 +253,21 @@ jobs:
           ARGS="--release --obfuscate --split-debug-info=build/symbols --dart-define=BUILD_NUMBER=${{ github.run_number }}"
           # try with the system-tray plugins first; if they do not build, build without the tray icon
           cp ../scripts/desktop_shell_real.dart lib/desktop_shell.dart
-          if flutter pub add tray_manager:^0.2.4 window_manager:^0.4.3 && flutter pub get && flutter build windows $ARGS; then
-            echo "Built with the tray icon"
+          try_tray() { flutter pub add $1 && flutter pub get && flutter build windows $ARGS; }
+          if try_tray "tray_manager window_manager"; then
+            echo "Built with the tray icon (newest plugins)"
           else
-            echo "Tray plugins failed - building without the tray icon"
-            cp ../lib/desktop_shell.dart lib/desktop_shell.dart
-            sed -i '/tray_manager/d;/window_manager/d' pubspec.yaml
-            flutter pub get
-            flutter build windows $ARGS
+            flutter pub remove tray_manager window_manager || true
+            if try_tray "tray_manager:^0.2.4 window_manager:^0.4.3"; then
+              echo "Built with the tray icon (pinned plugins)"
+            else
+              echo "Tray plugins failed - building without the tray icon"
+              flutter pub remove tray_manager window_manager || true
+              cp ../lib/desktop_shell.dart lib/desktop_shell.dart
+              sed -i '/tray_manager/d;/window_manager/d' pubspec.yaml
+              flutter pub get
+              flutter build windows $ARGS
+            fi
           fi
 
       - name: Add Xray core and geo data, then zip
@@ -381,14 +388,21 @@ jobs:
           ARGS="--release --obfuscate --split-debug-info=build/symbols --dart-define=BUILD_NUMBER=${{ github.run_number }}"
           # try with the system-tray plugins first; if they do not build, build without the tray icon
           cp ../scripts/desktop_shell_real.dart lib/desktop_shell.dart
-          if flutter pub add tray_manager:^0.2.4 window_manager:^0.4.3 && flutter pub get && flutter build macos $ARGS; then
-            echo "Built with the tray icon"
+          try_tray() { flutter pub add $1 && flutter pub get && flutter build macos $ARGS; }
+          if try_tray "tray_manager window_manager"; then
+            echo "Built with the tray icon (newest plugins)"
           else
-            echo "Tray plugins failed - building without the tray icon"
-            cp ../lib/desktop_shell.dart lib/desktop_shell.dart
-            sed -i '' '/tray_manager/d;/window_manager/d' pubspec.yaml
-            flutter pub get
-            flutter build macos $ARGS
+            flutter pub remove tray_manager window_manager || true
+            if try_tray "tray_manager:^0.2.4 window_manager:^0.4.3"; then
+              echo "Built with the tray icon (pinned plugins)"
+            else
+              echo "Tray plugins failed - building without the tray icon"
+              flutter pub remove tray_manager window_manager || true
+              cp ../lib/desktop_shell.dart lib/desktop_shell.dart
+              sed -i '' '/tray_manager/d;/window_manager/d' pubspec.yaml
+              flutter pub get
+              flutter build macos $ARGS
+            fi
           fi
 
       - name: Bundle Xray, sign and make the disk image
