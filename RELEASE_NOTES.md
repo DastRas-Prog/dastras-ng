@@ -40,6 +40,8 @@
 
 - دکمه‌ی شناور وصل و قطع در همه‌ی صفحه‌ها (بالای نوار پایین) تا هر لحظه بتوانید وصل یا قطع کنید
 
+- رفع باگ: تست پینگ ممکن بود آدرس IPv6 سرور را بگیرد و روی شبکه‌های بدون IPv6 سرور سالم را «n/a» نشان دهد؛ حالا اول IPv4 را امتحان می‌کند
+
 **English**
 - Always the newest Xray core (shown in Settings and on the home screen)
 - Windows (installer + portable) and macOS (dmg) versions
@@ -68,4 +70,5 @@
 - Windows speed widget: real glass (blurred background), smooth bar animation, single instance; it stays when the window is closed and goes only when the app is removed from memory
 - Pressing "Automatic" after a manual choice picks by ping again (the manual server is no longer pinned)
 - A floating connect/disconnect button on every page (above the tab bar) so you can connect or disconnect at any moment
+- Fixed: the ping test could take the server's IPv6 address and show a healthy server as "n/a" on networks without IPv6; IPv4 is now tried first
 

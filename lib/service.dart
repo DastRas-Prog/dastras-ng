@@ -442,7 +442,12 @@ Future<TcpStat?> _tcp(Node n, int samples) async {
   InternetAddress? addr = _dnsCache[e.$1] ?? InternetAddress.tryParse(e.$1);
   if (addr == null) {
     try {
-      final l = await InternetAddress.lookup(e.$1).timeout(const Duration(seconds: 3));
+      // IPv4 first: most mobile networks have no IPv6, so an IPv6 answer would look like a dead server
+      var l = <InternetAddress>[];
+      try {
+        l = await InternetAddress.lookup(e.$1, type: InternetAddressType.IPv4).timeout(const Duration(seconds: 3));
+      } catch (_) {}
+      if (l.isEmpty) l = await InternetAddress.lookup(e.$1).timeout(const Duration(seconds: 3));
       if (l.isEmpty) return const TcpStat(0, 1, 0, 0, 0);
       addr = l.first;
       _dnsCache[e.$1] = addr;
