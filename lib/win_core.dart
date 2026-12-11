@@ -304,14 +304,17 @@ class WinCore {
 
   // ---------- live traffic ----------
 
+  static bool _statsBusy = false;
+
   static void _startStats() {
     _firstStat = true;
     _statsTimer?.cancel();
     _statsTimer = Timer.periodic(const Duration(seconds: 1), (_) async {
-      if (state != 'running') return;
+      if (state != 'running' || _statsBusy) return; // never pile up calls if xray answers slowly
+      _statsBusy = true;
       try {
-        final r = await Process.run(xrayExe, ['api', 'statsquery', '-s', '127.0.0.1:$apiPort'],
-            environment: {'XRAY_LOCATION_ASSET': xrayDir});
+        final r = await Process.run(xrayExe, ['api', 'statsquery', '-s', '127.0.0.1:$apiPort'], environment: {'XRAY_LOCATION_ASSET': xrayDir})
+            .timeout(const Duration(seconds: 3));
         if (r.exitCode != 0) return;
         final j = jsonDecode(r.stdout as String) as Map;
         var d = 0, u = 0;
@@ -333,7 +336,10 @@ class WinCore {
         _lastUp = u;
         totDown = d;
         totUp = u;
-      } catch (_) {}
+      } catch (_) {
+      } finally {
+        _statsBusy = false;
+      }
     });
   }
 
@@ -605,6 +611,282 @@ class WinCore {
   // ---------- speed meter: works with or without the VPN ----------
 
   static int? _widgetPid;
+
+  static const String _widgetScriptWpf = r'''param([int]$ParentPid = 0, [string]$Unit = 'bytes', [string]$PosFile = '', [string]$AppExe = '')
+$ErrorActionPreference = 'Continue'
+$logFile = if ($PosFile -ne '') { Join-Path (Split-Path $PosFile -Parent) 'widget_error.log' } else { Join-Path $env:TEMP 'widget_error.log' }
+trap { try { ('{0}  {1}' -f (Get-Date), $_) | Add-Content -Path $logFile } catch {}; continue }
+
+# only one widget at a time (a second start simply ends)
+$created = $false
+$mutex = New-Object System.Threading.Mutex($true, 'DastRasNGSpeedWidget', [ref]$created)
+if (-not $created) { exit 0 }
+
+try {
+Add-Type -AssemblyName PresentationFramework, PresentationCore, WindowsBase
+Add-Type -AssemblyName System.Net.NetworkInformation -ErrorAction SilentlyContinue
+
+function Short([double]$bps) {
+  if ($Unit -eq 'bits') { $v = $bps * 8; $s = 'b'; $k = 1000.0 } else { $v = $bps; $s = ''; $k = 1024.0 }
+  if ($v -ge ($k * $k * $k)) { return ('{0:N2}G{1}' -f ($v / ($k * $k * $k)), $s) }
+  if ($v -ge ($k * $k)) { return ('{0:N2}M{1}' -f ($v / ($k * $k)), $s) }
+  if ($v -ge $k) { return ('{0:N1}K{1}' -f ($v / $k), $s) }
+  return ('{0:N0}{1}' -f $v, $s)
+}
+
+function Sizes([double]$b) {
+  if ($b -ge 1073741824) { return ('{0:N2} GB' -f ($b / 1073741824)) }
+  if ($b -ge 1048576) { return ('{0:N1} MB' -f ($b / 1048576)) }
+  return ('{0:N0} KB' -f ($b / 1024))
+}
+
+function Totals {
+  $rx = [int64]0
+  $tx = [int64]0
+  foreach ($n in [System.Net.NetworkInformation.NetworkInterface]::GetAllNetworkInterfaces()) {
+    if ($n.OperationalStatus -ne 'Up') { continue }
+    if ($n.NetworkInterfaceType -eq 'Loopback' -or $n.NetworkInterfaceType -eq 'Tunnel') { continue }
+    if ($n.Description -match 'TAP-|Wintun|\bTUN\b|VPN|Virtual|vEthernet|VMware|VirtualBox|Hyper-V|Npcap|Bluetooth') { continue }
+    $s = $n.GetIPv4Statistics()
+    $rx += $s.BytesReceived
+    $tx += $s.BytesSent
+  }
+  return @($rx, $tx)
+}
+
+
+# ---------- state ----------
+$script:dn = 0.0
+$script:upv = 0.0
+$script:pkD = 1.0
+$script:pkU = 1.0
+$script:ping = '--'
+$script:conns = 0
+$script:pHosts = @('1.1.1.1', '8.8.8.8', '9.9.9.9')
+$script:pIdx = 0
+$script:pc = $null
+$script:pAr = $null
+$script:pSw = $null
+
+function PingStart {
+  try {
+    $script:pc = New-Object System.Net.Sockets.TcpClient
+    $script:pSw = [System.Diagnostics.Stopwatch]::StartNew()
+    $script:pAr = $script:pc.BeginConnect($script:pHosts[$script:pIdx], 443, $null, $null)
+  } catch { $script:pc = $null; $script:pAr = $null }
+}
+
+function PingPoll {
+  if ($null -eq $script:pAr) { return }
+  if ($script:pAr.IsCompleted) {
+    $ms = [int]$script:pSw.ElapsedMilliseconds
+    $ok = $false
+    try { $script:pc.EndConnect($script:pAr); $ok = $true } catch {}
+    try { $script:pc.Close() } catch {}
+    $script:pAr = $null
+    $script:pc = $null
+    if ($ok) { $script:ping = ('{0}ms' -f $ms) } else { $script:ping = '--'; $script:pIdx = ($script:pIdx + 1) % $script:pHosts.Count }
+  } elseif ($script:pSw.ElapsedMilliseconds -gt 1500) {
+    try { $script:pc.Close() } catch {}
+    $script:pAr = $null
+    $script:pc = $null
+    $script:ping = '--'
+    $script:pIdx = ($script:pIdx + 1) % $script:pHosts.Count
+  }
+}
+
+
+$xaml = @'
+<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        WindowStyle="None" AllowsTransparency="True" Background="Transparent"
+        ShowInTaskbar="False" Topmost="True" ResizeMode="NoResize"
+        SizeToContent="WidthAndHeight" ShowActivated="False"
+        WindowStartupLocation="Manual" Left="-3000" Top="-3000"
+        UseLayoutRounding="True" SnapsToDevicePixels="True" TextOptions.TextFormattingMode="Display">
+  <Grid Margin="14">
+    <Border x:Name="Panel" Width="200" Height="80" CornerRadius="16" BorderThickness="1.2">
+      <Border.BorderBrush>
+        <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
+          <GradientStop Color="#E0A8CBFF" Offset="0"/>
+          <GradientStop Color="#40FFFFFF" Offset="0.55"/>
+          <GradientStop Color="#A08FB6FF" Offset="1"/>
+        </LinearGradientBrush>
+      </Border.BorderBrush>
+      <Border.Background>
+        <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
+          <GradientStop Color="#CC2E4A92" Offset="0"/>
+          <GradientStop Color="#E60B1235" Offset="1"/>
+        </LinearGradientBrush>
+      </Border.Background>
+      <Border.Effect>
+        <DropShadowEffect BlurRadius="18" ShadowDepth="5" Direction="270" Opacity="0.6" Color="Black"/>
+      </Border.Effect>
+      <Grid>
+        <Border CornerRadius="15,15,60,60" Height="36" VerticalAlignment="Top" IsHitTestVisible="False" Margin="1,1,1,0">
+          <Border.Background>
+            <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
+              <GradientStop Color="#60FFFFFF" Offset="0"/>
+              <GradientStop Color="#08FFFFFF" Offset="1"/>
+            </LinearGradientBrush>
+          </Border.Background>
+        </Border>
+        <Canvas>
+          <Path Canvas.Left="10" Canvas.Top="7" Fill="#FFFFA03C" Data="M5,0 L10,6 L7,6 L7,15 L3,15 L3,6 L0,6 Z"/>
+          <Path Canvas.Left="22" Canvas.Top="7" Fill="#FF50E67D" Data="M3,0 L7,0 L7,9 L10,9 L5,15 L0,9 L3,9 Z"/>
+          <TextBlock x:Name="Ping" Canvas.Left="42" Canvas.Top="4" FontFamily="Segoe UI Semibold" FontSize="13" Foreground="#FFF5F8FF" Text="--">
+            <TextBlock.Effect><DropShadowEffect BlurRadius="3" ShadowDepth="1" Opacity="0.7"/></TextBlock.Effect>
+          </TextBlock>
+          <Rectangle Canvas.Left="148" Canvas.Top="10" Width="8" Height="8" RadiusX="2" RadiusY="2" Fill="#FF5A96FF"/>
+          <TextBlock x:Name="Conns" Canvas.Left="156" Canvas.Top="4" Width="34" TextAlignment="Right" FontFamily="Segoe UI Semibold" FontSize="13" Foreground="#FFF5F8FF" Text="0"/>
+
+          <Rectangle Canvas.Left="11" Canvas.Top="33" Width="8" Height="8" RadiusX="2" RadiusY="2" Fill="#FFFF9632"/>
+          <Border Canvas.Left="28" Canvas.Top="31" Width="110" Height="12" CornerRadius="6" Background="#44FFFFFF"/>
+          <Border x:Name="PkD" Canvas.Left="28" Canvas.Top="31" Width="0" Height="12" CornerRadius="6" Background="#FF823C2E"/>
+          <Border x:Name="FillD" Canvas.Left="28" Canvas.Top="31" Width="0" Height="12" CornerRadius="6">
+            <Border.Background>
+              <LinearGradientBrush StartPoint="0,0" EndPoint="0,1"><GradientStop Color="#FFFFCD6E" Offset="0"/><GradientStop Color="#FFFF6E14" Offset="1"/></LinearGradientBrush>
+            </Border.Background>
+            <Border.Effect><DropShadowEffect BlurRadius="9" ShadowDepth="0" Opacity="0.8" Color="#FFFF8C32"/></Border.Effect>
+            <Border CornerRadius="2" Height="3" VerticalAlignment="Top" Margin="5,2,5,0" Background="#66FFFFFF"/>
+          </Border>
+          <TextBlock x:Name="NumD" Canvas.Left="138" Canvas.Top="28" Width="54" TextAlignment="Right" FontFamily="Segoe UI Semibold" FontSize="12.5" Foreground="#FFF5F8FF" Text="0">
+            <TextBlock.Effect><DropShadowEffect BlurRadius="3" ShadowDepth="1" Opacity="0.7"/></TextBlock.Effect>
+          </TextBlock>
+
+          <Rectangle Canvas.Left="11" Canvas.Top="56" Width="8" Height="8" RadiusX="2" RadiusY="2" Fill="#FF50E67D"/>
+          <Border Canvas.Left="28" Canvas.Top="54" Width="110" Height="12" CornerRadius="6" Background="#44FFFFFF"/>
+          <Border x:Name="PkU" Canvas.Left="28" Canvas.Top="54" Width="0" Height="12" CornerRadius="6" Background="#FF1E6442"/>
+          <Border x:Name="FillU" Canvas.Left="28" Canvas.Top="54" Width="0" Height="12" CornerRadius="6">
+            <Border.Background>
+              <LinearGradientBrush StartPoint="0,0" EndPoint="0,1"><GradientStop Color="#FF8CFAAA" Offset="0"/><GradientStop Color="#FF19A04B" Offset="1"/></LinearGradientBrush>
+            </Border.Background>
+            <Border.Effect><DropShadowEffect BlurRadius="9" ShadowDepth="0" Opacity="0.8" Color="#FF32DC78"/></Border.Effect>
+            <Border CornerRadius="2" Height="3" VerticalAlignment="Top" Margin="5,2,5,0" Background="#66FFFFFF"/>
+          </Border>
+          <TextBlock x:Name="NumU" Canvas.Left="138" Canvas.Top="51" Width="54" TextAlignment="Right" FontFamily="Segoe UI Semibold" FontSize="12.5" Foreground="#FFF5F8FF" Text="0">
+            <TextBlock.Effect><DropShadowEffect BlurRadius="3" ShadowDepth="1" Opacity="0.7"/></TextBlock.Effect>
+          </TextBlock>
+        </Canvas>
+      </Grid>
+    </Border>
+  </Grid>
+</Window>
+'@
+$w = [System.Windows.Markup.XamlReader]::Parse($xaml)
+$tPing = $w.FindName('Ping'); $tConns = $w.FindName('Conns'); $tNumD = $w.FindName('NumD'); $tNumU = $w.FindName('NumU')
+$fillD = $w.FindName('FillD'); $pkD = $w.FindName('PkD'); $fillU = $w.FindName('FillU'); $pkU = $w.FindName('PkU')
+
+# position: remembered, otherwise bottom-right just above the clock
+$w.Add_ContentRendered({
+  $wa = [System.Windows.SystemParameters]::WorkArea
+  $x = $wa.Right - $w.ActualWidth - 4
+  $y = $wa.Bottom - $w.ActualHeight - 4
+  if ($PosFile -ne '' -and (Test-Path $PosFile)) {
+    try {
+      $p = (Get-Content $PosFile -Raw).Trim().Split(',')
+      $px = [double]$p[0]
+      $py = [double]$p[1]
+      $vl = [System.Windows.SystemParameters]::VirtualScreenLeft
+      $vt = [System.Windows.SystemParameters]::VirtualScreenTop
+      $vw = [System.Windows.SystemParameters]::VirtualScreenWidth
+      $vh = [System.Windows.SystemParameters]::VirtualScreenHeight
+      if ($px -ge $vl -and $px -le ($vl + $vw - 60) -and $py -ge $vt -and $py -le ($vt + $vh - 40)) { $x = $px; $y = $py }
+    } catch {}
+  }
+  $w.Left = $x
+  $w.Top = $y
+})
+$w.Add_MouseLeftButtonDown({
+  try { $w.DragMove() } catch {}
+  if ($PosFile -ne '') { try { Set-Content -Path $PosFile -Value ('{0},{1}' -f [int]$w.Left, [int]$w.Top) } catch {} }
+})
+$cm = New-Object System.Windows.Controls.ContextMenu
+$mOpen = New-Object System.Windows.Controls.MenuItem
+$mOpen.Header = 'Open DastRas NG'
+$mOpen.Add_Click({
+  try {
+    if ($ParentPid -gt 0 -and (Get-Process -Id $ParentPid -ErrorAction SilentlyContinue)) {
+      Add-Type -AssemblyName Microsoft.VisualBasic
+      [Microsoft.VisualBasic.Interaction]::AppActivate($ParentPid)
+    } elseif ($AppExe -ne '') {
+      Start-Process -FilePath $AppExe
+    }
+  } catch {}
+})
+$mClose = New-Object System.Windows.Controls.MenuItem
+$mClose.Header = 'Close widget'
+$mClose.Add_Click({ $w.Close() })
+[void]$cm.Items.Add($mOpen)
+[void]$cm.Items.Add($mClose)
+$w.ContextMenu = $cm
+
+$tot0 = Totals
+$script:last = $tot0
+$script:sw = [System.Diagnostics.Stopwatch]::StartNew()
+$script:tick = 0
+$data = New-Object System.Windows.Threading.DispatcherTimer
+$data.Interval = [TimeSpan]::FromMilliseconds(500)
+$data.Add_Tick({
+  $script:tick++
+  if ($ParentPid -gt 0 -and ($script:tick % 10) -eq 0) {
+    if (-not (Get-Process -Id $ParentPid -ErrorAction SilentlyContinue)) { $w.Close(); return }
+  }
+  $now = Totals
+  $dt = $script:sw.Elapsed.TotalSeconds
+  $script:sw.Restart()
+  if ($dt -gt 0) {
+    $dr = ($now[0] - $script:last[0]) / $dt
+    $du = ($now[1] - $script:last[1]) / $dt
+    if ($dr -lt 0) { $dr = 0 }
+    if ($du -lt 0) { $du = 0 }
+    $script:dn = 0.5 * $script:dn + 0.5 * $dr
+    $script:upv = 0.5 * $script:upv + 0.5 * $du
+    $script:pkD = [Math]::Max($script:pkD * 0.992, $script:dn)
+    $script:pkU = [Math]::Max($script:pkU * 0.992, $script:upv)
+  }
+  $script:last = $now
+  PingPoll
+  if (($script:tick % 6) -eq 1 -and $null -eq $script:pAr) { PingStart }
+  if (($script:tick % 6) -eq 3) {
+    try { $script:conns = [System.Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties().GetActiveTcpConnections().Count } catch {}
+  }
+  $tPing.Text = $script:ping
+  $tConns.Text = [string]$script:conns
+  $tNumD.Text = (Short $script:dn)
+  $tNumU.Text = (Short $script:upv)
+  if (($script:tick % 4) -eq 0) {
+    $w.ToolTip = ('Down {0}   Up {1}   (since start)' -f (Sizes ($now[0] - $tot0[0])), (Sizes ($now[1] - $tot0[1])))
+  }
+})
+$data.Start()
+
+# bars glide towards the real values
+$script:dD = 0.0
+$script:pD = 0.0
+$script:dU = 0.0
+$script:pU = 0.0
+$anim = New-Object System.Windows.Threading.DispatcherTimer
+$anim.Interval = [TimeSpan]::FromMilliseconds(40)
+$anim.Add_Tick({
+  $sD = [Math]::Max($script:pkD, 262144.0)
+  $sU = [Math]::Max($script:pkU, 131072.0)
+  $script:dD += ([Math]::Min(1.0, $script:dn / $sD) - $script:dD) * 0.28
+  $script:pD += ([Math]::Min(1.0, $script:pkD / $sD) - $script:pD) * 0.18
+  $script:dU += ([Math]::Min(1.0, $script:upv / $sU) - $script:dU) * 0.28
+  $script:pU += ([Math]::Min(1.0, $script:pkU / $sU) - $script:pU) * 0.18
+  $fillD.Width = [Math]::Round($script:dD * 110)
+  $pkD.Width = [Math]::Round($script:pD * 110)
+  $fillU.Width = [Math]::Round($script:dU * 110)
+  $pkU.Width = [Math]::Round($script:pU * 110)
+})
+$anim.Start()
+[void]$w.ShowDialog()
+} catch {
+  try { ('{0}  glass widget failed: {1}' -f (Get-Date), $_) | Add-Content -Path $logFile } catch {}
+  exit 1
+}
+''';
 
   static const String _widgetScript = r'''param([int]$ParentPid = 0, [string]$Unit = 'bytes', [string]$PosFile = '', [string]$AppExe = '')
 $ErrorActionPreference = 'Continue'
@@ -937,40 +1219,58 @@ try { $mutex.ReleaseMutex() } catch {}
     }
 
     try {
-      final script = File('$dataDir${Platform.pathSeparator}speed_widget.ps1');
-      // a BOM lets Windows PowerShell read the non-ASCII characters correctly
-      script.writeAsBytesSync([0xEF, 0xBB, 0xBF, ...utf8.encode(_widgetScript)]);
-      final p = await Process.start('powershell', [
-        '-NoProfile',
-        '-ExecutionPolicy',
-        'Bypass',
-        '-STA',
-        '-WindowStyle',
-        'Hidden',
-        '-File',
-        script.path,
-        '-ParentPid',
-        DesktopShell.active ? '$pid' : '0', // without the tray the widget lives on after the window is closed
-        '-Unit',
-        bits ? 'bits' : 'bytes',
-        '-PosFile',
-        '$dataDir${Platform.pathSeparator}widget_pos.txt',
-        '-AppExe',
-        Platform.resolvedExecutable,
-      ]);
-      _widgetPid = p.pid;
-      final out = StringBuffer();
-      void grab(List<int> d) {
-        if (out.length < 4000) out.write(utf8.decode(d, allowMalformed: true));
+      File save(String name, String text) {
+        final f = File('$dataDir${Platform.pathSeparator}$name');
+        // a BOM lets Windows PowerShell read the non-ASCII characters correctly
+        f.writeAsBytesSync([0xEF, 0xBB, 0xBF, ...utf8.encode(text)]);
+        return f;
       }
 
-      p.stdout.listen(grab, onError: (_) {});
-      p.stderr.listen(grab, onError: (_) {});
-      unawaited(p.exitCode.then((c) {
-        note('speed widget ended (exit code $c) ${out.toString().trim()}');
-        if (_widgetPid == p.pid) _widgetPid = null;
-      }));
-      note('speed widget started (pid ${p.pid})');
+      final glass = save('speed_widget.ps1', _widgetScriptWpf);
+      final simple = save('speed_widget_legacy.ps1', _widgetScript);
+
+      Future<Process> run(File script) => Process.start('powershell', [
+            '-NoProfile',
+            '-ExecutionPolicy',
+            'Bypass',
+            '-STA',
+            '-WindowStyle',
+            'Hidden',
+            '-File',
+            script.path,
+            '-ParentPid',
+            DesktopShell.active ? '$pid' : '0', // without the tray the widget lives on after the window is closed
+            '-Unit',
+            bits ? 'bits' : 'bytes',
+            '-PosFile',
+            '$dataDir${Platform.pathSeparator}widget_pos.txt',
+            '-AppExe',
+            Platform.resolvedExecutable,
+          ]);
+
+      Future<void> launch(File script, bool allowFallback) async {
+        final sw = Stopwatch()..start();
+        final p = await run(script);
+        _widgetPid = p.pid;
+        final out = StringBuffer();
+        void grab(List<int> d) {
+          if (out.length < 4000) out.write(utf8.decode(d, allowMalformed: true));
+        }
+
+        p.stdout.listen(grab, onError: (_) {});
+        p.stderr.listen(grab, onError: (_) {});
+        note('speed widget started (${script.uri.pathSegments.last}, pid ${p.pid})');
+        unawaited(p.exitCode.then((c) async {
+          note('speed widget ended (exit code $c) ${out.toString().trim()}');
+          if (_widgetPid == p.pid) _widgetPid = null;
+          if (allowFallback && c != 0 && sw.elapsed < const Duration(seconds: 12)) {
+            note('the glass widget could not start - using the simple one');
+            await launch(simple, false);
+          }
+        }));
+      }
+
+      await launch(glass, true);
     } catch (e) {
       note('could not start the speed widget: $e');
     }
@@ -989,7 +1289,7 @@ try { $mutex.ReleaseMutex() } catch {}
       await Process.run('powershell', [
         '-NoProfile',
         '-Command',
-        r'''Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" | Where-Object { $_.CommandLine -like '*speed_widget.ps1*' -and $_.ProcessId -ne $PID } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }''',
+        r'''Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" | Where-Object { $_.CommandLine -like '*speed_widget*' -and $_.ProcessId -ne $PID } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }''',
       ]);
     } catch (_) {}
   }

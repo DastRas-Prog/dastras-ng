@@ -1,6 +1,6 @@
 import 'dart:async';
 import 'platform.dart';
-import 'dart:io' show Platform, exit;
+import 'dart:io' show File, FileMode, Platform, exit;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
@@ -63,6 +63,20 @@ Future<void> main(List<String> args) async {
     exit(0);
   }
   if (isDesktop) await DesktopShell.init(startHidden: args.contains('--minimized'));
+  if (isDesktop) {
+    // an unexpected error is written to a log instead of closing the app
+    void logErr(Object e, StackTrace? st) {
+      try {
+        File('${WinCore.dataDir}${Platform.pathSeparator}app.log').writeAsStringSync('${DateTime.now().toIso8601String()}  $e\n$st\n', mode: FileMode.append);
+      } catch (_) {}
+    }
+
+    FlutterError.onError = (d) => logErr(d.exception, d.stack);
+    WidgetsBinding.instance.platformDispatcher.onError = (e, st) {
+      logErr(e, st);
+      return true;
+    };
+  }
   runApp(const App());
 }
 

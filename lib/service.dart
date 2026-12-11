@@ -93,6 +93,7 @@ List<Map<String, dynamic>> _fromJson(String t) {
         for (final o in obs) {
           if (o is Map && !_notProxy.contains((o['protocol'] ?? '').toString())) {
             final m = Map<String, dynamic>.from(o);
+            m['_json'] = true; // came from the panel's own Xray JSON (keeps its tuning)
             final ex = _extras(m, obs);
             if (ex.isNotEmpty) m['_extra'] = ex;
             if (name.isNotEmpty) m['tag'] = name;
@@ -101,7 +102,7 @@ List<Map<String, dynamic>> _fromJson(String t) {
           }
         }
       } else if (c['protocol'] != null && !_notProxy.contains(c['protocol'].toString())) {
-        out.add(Map<String, dynamic>.from(c));
+        out.add(Map<String, dynamic>.from(c)..['_json'] = true);
       }
     }
     return out;

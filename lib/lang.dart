@@ -229,6 +229,8 @@ const _fa = {
   'smart_list': 'سرورهای اتصال هوشمند',
   'tray_on': 'آیکن سینی فعال است: بستن پنجره، برنامه را در پس‌زمینه نگه می‌دارد (خروج کامل از منوی آیکن سینی).',
   'tray_off': 'این بیلد بدون آیکن سینی ساخته شده؛ بستن پنجره برنامه را می‌بندد ولی نوار سرعت می‌ماند.',
+  'scan_error': 'دوربین باز نشد. اگر دسترسی دوربین را داده‌اید، برنامه‌های دیگری که از دوربین استفاده می‌کنند را ببندید و دوباره امتحان کنید. می‌توانید لینک را کپی کنید و از «افزودن از کلیپ‌بورد» استفاده کنید.',
+  'scan_retry': 'تلاش دوباره',
 };
 
 const _en = {
@@ -433,4 +435,6 @@ const _en = {
   'smart_list': 'Smart connection servers',
   'tray_on': 'Tray icon is active: closing the window keeps the app in the background (quit from the tray icon menu).',
   'tray_off': 'This build has no tray icon; closing the window closes the app, but the speed widget stays.',
+  'scan_error': 'The camera could not start. If you gave camera permission, close other apps that use the camera and try again. You can also copy the link and use "Add from clipboard".',
+  'scan_retry': 'Try again',
 };

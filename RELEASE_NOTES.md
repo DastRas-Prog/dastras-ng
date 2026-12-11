@@ -42,6 +42,12 @@
 
 - رفع باگ: تست پینگ ممکن بود آدرس IPv6 سرور را بگیرد و روی شبکه‌های بدون IPv6 سرور سالم را «n/a» نشان دهد؛ حالا اول IPv4 را امتحان می‌کند
 
+- کدخوانی QR: خطای دقیق دوربین نشان داده می‌شود و دکمه‌ی تلاش دوباره دارد؛ بیلد بدون فشرده‌سازی R8 تا مشکل دوربین در بعضی گوشی‌ها رفع شود
+- پشتیبانی از کانفیگ‌های JSON پنل (همان چیزی که Happ می‌گیرد) برای ساب‌های خودمان، با برچسب «| JSON»
+- با هر بار زدن اتصال ساب به‌روز می‌شود (دستی یا اتوماتیک)؛ تست اتوماتیک نتیجه‌ی هر سرور را داخل لیست نشان می‌دهد و لیست را مرتب می‌کند
+- ترجیح اپراتور قوی‌تر: همراه اول ← سرورهای ۱، ایرانسل و وای‌فای/ADSL ← سرورهای ۲ (حدود ۹۵٪)
+- ویندوز: ویجت سرعت شیشه‌ای جدید (WPF)، جلوگیری از هنگ و ثبت خطا در فایل به‌جای بسته شدن برنامه
+
 **English**
 - Always the newest Xray core (shown in Settings and on the home screen)
 - Windows (installer + portable) and macOS (dmg) versions
@@ -71,4 +77,9 @@
 - Pressing "Automatic" after a manual choice picks by ping again (the manual server is no longer pinned)
 - A floating connect/disconnect button on every page (above the tab bar) so you can connect or disconnect at any moment
 - Fixed: the ping test could take the server's IPv6 address and show a healthy server as "n/a" on networks without IPv6; IPv4 is now tried first
+- QR scanner shows the exact camera error and has a retry button; the build skips R8 shrinking to avoid camera problems on some phones
+- Panel JSON configs (what Happ receives) are supported for our own subscriptions, tagged "| JSON"
+- The subscription refreshes every time you press connect (manual or automatic); the automatic test shows every server's result in the list and sorts it
+- Stronger operator preference: Hamrah-e-Aval -> servers ending in 1, Irancell and Wi-Fi/ADSL -> servers ending in 2 (about 95 %)
+- Windows: new glass speed widget (WPF), no more hangs, and errors are logged instead of closing the app
 

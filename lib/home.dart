@@ -362,7 +362,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     cancel = false;
     try {
       // 1) refresh the subscription every time the user connects (a slow or blocked address never holds the connection back)
-      if (store.autoUpdate && store.subs.isNotEmpty) {
+      if (store.subs.isNotEmpty) {
         setState(() => phase = 'updating');
         try {
           await _refreshSubs(silent: true).timeout(const Duration(seconds: 8));
@@ -480,13 +480,29 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     return m == null ? null : int.tryParse(m.group(1)!);
   }
 
-  /// Picks the server with the best TCP ping (the same number the list shows), with a soft preference:
-  /// Hamrah-e-Aval likes servers ending in 1; Irancell and Wi-Fi/ADSL like servers ending in 2.
+  /// Tests every server (the numbers appear in the list one by one), then picks by the lowest ping.
+  /// Hamrah-e-Aval strongly prefers servers ending in 1; Irancell and Wi-Fi/ADSL strongly prefer servers ending in 2
+  /// (about 95 % of the time; only when that group is clearly terrible does another server win).
   /// The 4 next best servers are kept ready (smart mode).
   Future<void> _autoSelect() async {
     final nodes = store.nodes;
     _smartPool = [];
-    await tcpPingAll(nodes, samples: 3);
+    setState(() {
+      _liveSort = true;
+      for (final n in nodes) {
+        n.tcp = null;
+        n.real = null;
+        n.stat = null;
+        n.tested = false;
+      }
+    });
+    try {
+      await tcpPingAll(nodes, samples: 3, onResult: () {
+        if (mounted) setState(() {});
+      });
+    } finally {
+      _liveSort = false;
+    }
     if (cancel) return;
     final kind = await _kindNow();
     final want = kind == 'mci' ? 1 : ((kind == 'irancell' || kind == 'wired') ? 2 : 0);
@@ -496,27 +512,38 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
       if (n.isInfo || _penalized(n)) continue;
       final st = n.stat;
       if (st == null || st.ok == 0) continue; // did not answer
-      // mostly the lowest ping shown in the list; packet loss and big jitter add a penalty
-      var score = st.min.toDouble() + (st.total - st.ok) * 800 + (st.max - st.min) * 0.5;
-      if (want != 0 && _tail(n) == want) score = math.min(score * 0.8, score - 12);
-      scored.add((score, i));
+      scored.add((st.min.toDouble() + (st.total - st.ok) * 800 + (st.max - st.min) * 0.5, i));
     }
-    if (scored.isEmpty) return; // nothing answered: keep the current choice
+    if (scored.isEmpty) {
+      if (mounted) setState(() {});
+      return; // nothing answered: keep the current choice
+    }
     scored.sort((a, b) => a.$1.compareTo(b.$1));
-    var best = scored.first.$2;
-    // keep the server used last time unless another one is clearly better (20 ms and 30 %)
+    var ranked = scored;
+    if (want != 0) {
+      final pref = scored.where((e) => _tail(nodes[e.$2]) == want).toList();
+      if (pref.isNotEmpty && pref.first.$1 <= scored.first.$1 * 2.2 + 60) {
+        ranked = [...pref, ...scored.where((e) => _tail(nodes[e.$2]) != want)];
+      }
+    }
+    var best = ranked.first.$2;
+    // keep the server automatic mode picked last time unless another one is clearly better (20 ms and 30 %)
     final li = nodes.indexWhere((n) => n.key == store.lastAutoKey);
     if (li >= 0) {
-      for (final e in scored) {
-        if (e.$2 == li && e.$1 <= scored.first.$1 + math.max(20.0, scored.first.$1 * 0.3)) best = li;
+      for (final e in ranked) {
+        if (e.$2 == li && e.$1 <= ranked.first.$1 + math.max(20.0, ranked.first.$1 * 0.3)) best = li;
       }
     }
     _smartPool = [
-      for (final e in scored)
+      for (final e in ranked)
         if (e.$2 != best) nodes[e.$2].ob
     ].take(math.max(1, store.keepTop - 1)).toList();
-    store.selected = best;
-    store.lastAutoKey = nodes[best].key;
+    final bestKey = nodes[best].key;
+    // sort the list by the measured ping so what you see matches the choice
+    final order = List<int>.generate(nodes.length, (i) => i)..sort(_byDelay);
+    store.nodes = [for (final i in order) nodes[i]];
+    store.selected = store.nodes.indexWhere((n) => n.key == bestKey);
+    store.lastAutoKey = bestKey;
     await store.save();
     if (mounted) setState(() {});
   }
@@ -540,7 +567,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
       for (final url0 in List<String>.from(store.subs)) {
         var url = url0;
         try {
-          final r = await fetchAndParse(url, preferJson: store.panelTuning, fallback: store.subMeta[url]?['fb'] as String?);
+          final r = await fetchAndParse(url, preferJson: store.panelTuning || _isOurSub(url), fallback: store.subMeta[url]?['fb'] as String?);
           // the panel moved to a new address (used when the old domain gets blocked)
           final mv = r.movedTo;
           if (mv != null && mv.startsWith('http') && mv != url) {

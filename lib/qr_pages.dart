@@ -32,6 +32,37 @@ class _ScanPageState extends State<ScanPage> {
           body: Stack(children: [
             MobileScanner(
               controller: _c,
+              errorBuilder: (context, error, [child]) {
+                var detail = '';
+                try {
+                  detail = '${(error as dynamic).errorDetails?.message ?? ''}';
+                } catch (_) {}
+                return Center(
+                  child: Padding(
+                    padding: const EdgeInsets.all(28),
+                    child: Column(mainAxisSize: MainAxisSize.min, children: [
+                      const Icon(Icons.error_outline_rounded, color: Colors.white, size: 44),
+                      const SizedBox(height: 12),
+                      Text(tr('scan_error'), textAlign: TextAlign.center, style: const TextStyle(color: Colors.white, fontSize: 15, height: 1.6)),
+                      const SizedBox(height: 8),
+                      Text('${error.errorCode.name} $detail'.trim(),
+                          textAlign: TextAlign.center, textDirection: TextDirection.ltr, style: const TextStyle(color: Colors.white54, fontSize: 11)),
+                      const SizedBox(height: 14),
+                      FilledButton(
+                        onPressed: () async {
+                          try {
+                            await _c.stop();
+                          } catch (_) {}
+                          try {
+                            await _c.start();
+                          } catch (_) {}
+                        },
+                        child: Text(tr('scan_retry')),
+                      ),
+                    ]),
+                  ),
+                );
+              },
               onDetect: (cap) {
                 if (_done) return;
                 for (final b in cap.barcodes) {

@@ -33,6 +33,7 @@ String _flow(Map<String, dynamic> ob) {
 String buildConfig(Map<String, dynamic> ob, Store s, {List<Map<String, dynamic>> pool = const []}) {
   final proxy = Map<String, dynamic>.from(ob)..['tag'] = 'proxy';
   final extra = proxy.remove('_extra');
+  final fromJson = proxy.remove('_json') == true; // the panel's own JSON: keep its fragment / mux settings
   final outbounds = <Map<String, dynamic>>[];
 
   final stream = proxy['streamSettings'] is Map
@@ -42,7 +43,7 @@ String buildConfig(Map<String, dynamic> ob, Store s, {List<Map<String, dynamic>>
 
   // Panel-provided fragment / mux slow down every connection, so they are only kept
   // when the user asks for them (strict filtering).
-  if (!s.panelTuning) {
+  if (!s.panelTuning && !fromJson) {
     proxy.remove('mux');
     if (stream['sockopt'] is Map) {
       final so = Map<String, dynamic>.from(stream['sockopt'] as Map)..remove('dialerProxy');
@@ -65,7 +66,7 @@ String buildConfig(Map<String, dynamic> ob, Store s, {List<Map<String, dynamic>>
   }
 
   final sockNow = stream['sockopt'] is Map ? stream['sockopt'] as Map : const {};
-  final serverTuned = s.panelTuning && sockNow['dialerProxy'] != null; // panel (e.g. Marzban) already set fragment/noise
+  final serverTuned = (s.panelTuning || fromJson) && sockNow['dialerProxy'] != null; // panel (e.g. Marzban) already set fragment/noise
 
   // TLS fragmentation: splits the TLS hello so DPI can't read the SNI.
   if (serverTuned) {

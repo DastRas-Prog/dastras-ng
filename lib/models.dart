@@ -78,7 +78,7 @@ class Node {
   /// e.g. "VLESS / WS / TLS"
   String get subtitle {
     final parts = [protocol, transport, security].where((e) => e.isNotEmpty);
-    return parts.join(' / ');
+    return parts.join(' / ') + (ob['_json'] == true ? ' | JSON' : '');
   }
 
   (String, int)? get endpoint {
